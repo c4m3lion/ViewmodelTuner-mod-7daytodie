@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configs>
+	<append xpath="/windows/window[@name='optionsVideo']/rect/rect/rect[@name='tabsContents']">
+		<rect controller="TabSelectorTab" tab_key="xuiOptionsVideoVmTuner">
+			<rect name="scrollarea" width="1200" height="750" on_scroll="true" gamepad_selectable="false" snap="false">
+				<options_scrollbar />
+				<scrollview clippingsoftness="0,10" anchor_top="#parent,1,0" anchor_bottom="buttons,1,10">
+					<grid pos="8,-20" cols="1" cell_width="700" cell_height="45" repeat_content="false" arrangement="horizontal">
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerEnabled" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerFov" prefname="" type="ComboBoxInt" value_min="40" value_max="100" value_increment="1" value_wrap="false" format_string="0" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerHeight" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerSide" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerDepth" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerAdsOn" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerAds" prefname="" type="ComboBoxInt" value_min="40" value_max="100" value_increment="1" value_wrap="false" format_string="0" apply_immediately="true" />
+					</grid>
+				</scrollview>
+			</rect>
+		</rect>
+	</append>
+</configs>

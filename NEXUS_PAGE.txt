@@ -1,0 +1,69 @@
+TITLE
+Viewmodel Tuner - Weapon FOV and Position
+
+SHORT DESCRIPTION
+Guns too close and too high? Adjust the first-person weapon FOV, height, side position and distance in Options > Video > Viewmodel, with live preview. Aiming down sights stays vanilla by default.
+
+CATEGORY SUGGESTION
+Visuals and Graphics (or User Interface)
+
+FULL DESCRIPTION (BBCode, paste into the Nexus editor's BBCode view)
+[size=5][b]Viewmodel Tuner[/b][/size]
+
+The game draws your weapon with its own fixed, zoomed-in FOV (45). The normal FOV slider does not change it, so guns can look too close and too high. This mod lets you adjust it in game.
+
+[size=4][b]Features[/b][/size]
+[list]
+[*]New [b]Viewmodel[/b] tab in Options > Video
+[*]Weapon FOV from 40 to 100
+[*]Weapon height, side position and distance, 15 cm each way
+[*]Live preview while you move a slider; Apply saves, going back discards
+[*]Aiming down sights stays vanilla by default, so sights stay lined up
+[*]Optional separate weapon FOV while aiming; scopes keep their own value
+[*]Console command [b]vm[/b] (F1) for the same settings
+[/list]
+
+[size=4][b]Default values[/b][/size]
+Weapon FOV 60, height -3 cm, side 0, distance 0, aiming FOV unchanged.
+
+[size=4][b]Installation[/b][/size]
+[list=1]
+[*]Turn off EAC (the mod contains code)
+[*]Extract the zip into the game's Mods folder, so you get Mods/ViewmodelTuner/ModInfo.xml
+[*]Start the game and open Options > Video > Viewmodel
+[/list]
+It needs 0_TFP_Harmony, which comes with the game. It is client-side and only changes your own view.
+
+[size=4][b]Console commands[/b][/size]
+[list]
+[*]vm - show the current settings
+[*]vm fov 65 - higher is further away
+[*]vm y -0.05 - height in metres, negative is lower
+[*]vm x 0.02 - positive is right
+[*]vm z 0.02 - positive is further forward
+[*]vm ads 55 - weapon FOV while aiming, 0 for vanilla
+[*]vm on, vm off, vm reset
+[/list]
+
+[size=4][b]Good to know[/b][/size]
+[list]
+[*]Settings are saved in %AppData%\7DaysToDie\ViewmodelTuner\settings.txt, so mod updates do not reset them
+[*]A higher FOV also moves the weapon towards the middle of the screen. Lower the height a little to compensate.
+[*]At very high FOV you may see where the arms end
+[*]In a paused single-player game, position changes may only show after you unpause
+[*]Menu text is English only
+[/list]
+
+[size=4][b]Compatibility[/b][/size]
+[list]
+[*]Made for V3.4 (b10). Other versions are not tested.
+[*]Tested on one PC with D3D11, through Proton on Linux
+[*]Not tested: dedicated servers, controllers, resolutions other than 1920x1080
+[*]Do not use it together with another viewmodel or weapon FOV mod
+[/list]
+
+[size=4][b]Uninstall[/b][/size]
+Delete Mods/ViewmodelTuner, and the settings folder above if you like.
+
+[size=4][b]Credits[/b][/size]
+The Fun Pimps for the game and the bundled Harmony. The code was written with AI assistance (Claude).

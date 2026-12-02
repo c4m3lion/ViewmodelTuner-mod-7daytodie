@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+	<Name value="ViewmodelTuner" />
+	<DisplayName value="Viewmodel Tuner" />
+	<Version value="1.2.0" />
+	<Description value="Adjust first-person weapon FOV and position in Options, Video, Viewmodel" />
+	<Author value="c4m3lion" />
+	<Website value="" />
+	<SkipWithAntiCheat value="true" />
+</xml>
