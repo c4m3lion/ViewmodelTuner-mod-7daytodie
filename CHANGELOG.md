@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+- Settings for single weapons: hold the weapon, then Options > Video > Viewmodel > Apply To > In Hand, or `vm weapon` in the console. Anything not set for a weapon follows the settings for all weapons
+- New Options > Video > Weapons tab lists every weapon with its own settings and their values, with Reset per weapon and Reset All; `vm weapon clear all` does the same in the console
+- Per-weapon settings are saved in `weapons.txt` next to `settings.txt`, listing only what differs
+- New Change Weapon FOV switch: Off only moves the weapon and leaves the FOV alone (`vm fov off`)
+- Works next to other FOV mods such as Custom FPV FOV: when another mod changes the weapon FOV, Viewmodel Tuner leaves the FOV to it and only moves the weapon
+- Muzzle flash and other screen-space weapon effects keep their size at a changed weapon FOV
+
 ## 1.2.0
 - First public version, renamed from ViewmodelTweak to Viewmodel Tuner
 - Settings moved to the user data folder, so updates and mod managers do not reset them

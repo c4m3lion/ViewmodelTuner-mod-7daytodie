@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using HarmonyLib;
 using UnityEngine;
 
@@ -9,6 +10,8 @@ namespace ViewmodelTuner
 {
     public class Main : IModApi
     {
+        public const string HarmonyId = "c4m3lion.viewmodeltuner";
+
         public void InitMod(Mod _modInstance)
         {
             if (GameManager.IsDedicatedServer)
@@ -18,92 +21,281 @@ namespace ViewmodelTuner
             }
             Cfg.Init();
             // Patch one class at a time, so a game update that breaks one part leaves the rest working.
-            var harmony = new Harmony("c4m3lion.viewmodeltuner");
-            foreach (var t in new[] { typeof(Patch_Update), typeof(Patch_DefaultPosition), typeof(Patch_AdsFov), typeof(Patch_OptionsMenu) })
+            var harmony = new Harmony(HarmonyId);
+            foreach (var t in new[] { typeof(Patch_Update), typeof(Patch_DefaultPosition), typeof(Patch_AdsFov), typeof(Patch_ParticleScale), typeof(Patch_OptionsMenu) })
             {
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Log.Error("[ViewmodelTuner] " + t.Name + " failed (game version not supported?): " + e.Message); }
             }
-            Log.Out("[ViewmodelTuner] loaded: " + Cfg.Describe());
+            Log.Out("[ViewmodelTuner] loaded: " + Cfg.Describe(null) + ", " + Cfg.Weapons.Count + " weapon(s) with their own settings");
         }
+    }
+
+    // The values Viewmodel Tuner changes. Ads 0 means the game's own aiming view.
+    public enum K { Fov, Ads, X, Y, Z }
+
+    // One set of values. Global has all of them; a weapon only has the ones that differ from global.
+    public sealed class Vals
+    {
+        readonly float?[] v = new float?[5];
+        public float? this[K k] { get { return v[(int)k]; } set { v[(int)k] = value; } }
+        public Vals Clone() { var c = new Vals(); Array.Copy(v, c.v, v.Length); return c; }
+        public bool Same(Vals o) { for (int i = 0; i < v.Length; i++) if (v[i] != o.v[i]) return false; return true; }
+        public bool Empty { get { foreach (var x in v) if (x.HasValue) return false; return true; } }
     }
 
     public static class Cfg
     {
-        public static string FilePath;
-        public static bool Enabled = true;
-        public static int Fov = 60;      // hip view; the game parses this as an integer
-        public static bool AdsOn = false;  // false = vanilla while aiming
-        public static int AdsFov = 45;
-        public static float X = 0f, Y = -0.03f, Z = 0f;
-        public static int Version = 1;
-
-        public static Vector3 Offset { get { return new Vector3(X, Y, Z); } }
-
+        public static readonly K[] Keys = { K.Fov, K.Ads, K.X, K.Y, K.Z };
+        public static readonly string[] Names = { "fov", "ads", "x", "y", "z" };
         public const int DefFov = 60, DefAds = 45;
         public const float DefY = -0.03f;
-        public static void Reset() { Enabled = true; Fov = DefFov; AdsOn = false; AdsFov = DefAds; X = 0f; Y = DefY; Z = 0f; }
 
-        public static string Describe()
+        public static bool Enabled = true;
+        public static bool FovOn = true;   // false = never touch the weapon FOV, only the position
+        public static Vals Global = Defaults();
+        public static Dictionary<string, Vals> Weapons = new Dictionary<string, Vals>(StringComparer.Ordinal);
+        public static int Version = 1;     // goes up on every change, so the weapon gets updated
+
+        static string settingsPath, weaponsPath;
+
+        public static Vals Defaults()
         {
-            return string.Format(CultureInfo.InvariantCulture,
-                "{0}, fov {1}, ads {2}, x {3}, y {4}, z {5}",
-                Enabled ? "on" : "off", Fov, AdsOn ? AdsFov.ToString(CultureInfo.InvariantCulture) : "vanilla", X, Y, Z);
+            var d = new Vals();
+            foreach (var k in Keys) d[k] = Default(k);
+            return d;
         }
 
-        public static bool Set(string key, string val)
+        public static float Default(K k)
         {
-            var ci = CultureInfo.InvariantCulture;
-            float f;
-            switch (key)
+            switch (k)
             {
-                case "enabled": Enabled = val == "1" || val == "true" || val == "on"; return true;
-                case "fov": if (!float.TryParse(val, NumberStyles.Float, ci, out f)) return false; Fov = Mathf.RoundToInt(Mathf.Clamp(f, 40f, 100f)); return true;
-                case "ads": if (!float.TryParse(val, NumberStyles.Float, ci, out f)) return false; AdsOn = f > 0f; if (AdsOn) AdsFov = Mathf.RoundToInt(Mathf.Clamp(f, 40f, 100f)); return true;
-                case "x": if (!float.TryParse(val, NumberStyles.Float, ci, out f)) return false; X = (float)Math.Round(Mathf.Clamp(f, -0.15f, 0.15f), 3); return true;
-                case "y": if (!float.TryParse(val, NumberStyles.Float, ci, out f)) return false; Y = (float)Math.Round(Mathf.Clamp(f, -0.15f, 0.15f), 3); return true;
-                case "z": if (!float.TryParse(val, NumberStyles.Float, ci, out f)) return false; Z = (float)Math.Round(Mathf.Clamp(f, -0.15f, 0.15f), 3); return true;
+                case K.Fov: return DefFov;
+                case K.Y: return DefY;
+                default: return 0f;   // Ads 0 = game's aiming view, X and Z 0
             }
-            return false;
+        }
+
+        public static void Reset() { Enabled = true; FovOn = true; Global = Defaults(); Version++; }
+
+        public static float Clamp(K k, float f)
+        {
+            switch (k)
+            {
+                case K.Fov: return Mathf.Round(Mathf.Clamp(f, 40f, 100f));   // the game parses FOV as an integer
+                case K.Ads: return f > 0f ? Mathf.Round(Mathf.Clamp(f, 40f, 100f)) : 0f;
+                default: return (float)Math.Round(Mathf.Clamp(f, -0.15f, 0.15f), 3);
+            }
+        }
+
+        public static bool TryKey(string name, out K k)
+        {
+            int i = Array.IndexOf(Names, name);
+            k = i >= 0 ? Keys[i] : K.Fov;
+            return i >= 0;
+        }
+
+        public static bool TryValue(K k, string s, out float f)
+        {
+            if (!float.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out f)) return false;
+            f = Clamp(k, f);
+            return true;
+        }
+
+        public static bool Own(string item, K k)
+        {
+            Vals w;
+            return item != null && Weapons.TryGetValue(item, out w) && w[k].HasValue;
+        }
+
+        // The value in use for an item: its own value if it has one, otherwise the global one.
+        public static float Get(string item, K k)
+        {
+            Vals w;
+            if (item != null && Weapons.TryGetValue(item, out w) && w[k].HasValue) return w[k].Value;
+            return Global[k] ?? Default(k);
+        }
+
+        public static float[] Effective(string item)
+        {
+            var r = new float[Keys.Length];
+            foreach (var k in Keys) r[(int)k] = Get(item, k);
+            return r;
+        }
+
+        public static void SetGlobal(K k, float f) { Global[k] = Clamp(k, f); Version++; }
+
+        // A weapon value equal to the global one is not kept, so the weapon follows global for it.
+        public static void SetWeapon(string item, K k, float f)
+        {
+            f = Clamp(k, f);
+            Vals w;
+            if (!Weapons.TryGetValue(item, out w)) Weapons[item] = w = new Vals();
+            w[k] = Mathf.Abs(f - Get(null, k)) < 0.0004f ? (float?)null : f;
+            if (w.Empty) Weapons.Remove(item);
+            Version++;
+        }
+
+        public static void ClearWeapon(string item) { if (Weapons.Remove(item)) Version++; }
+
+        static string F(float f) { return f.ToString(CultureInfo.InvariantCulture); }
+
+        static string Show(K k, float f)
+        {
+            if (k == K.Ads && f <= 0f) return "game";
+            return F(f);
+        }
+
+        // item null = the global settings.
+        public static string Describe(string item)
+        {
+            var sb = new StringBuilder();
+            if (item == null)
+            {
+                sb.Append(Enabled ? "on" : "off").Append(", weapon FOV ");
+                if (!FovOn) sb.Append("off");
+                else if (Applier.ConflictKnown && Applier.FovConflict) sb.Append("left to another mod (").Append(Applier.ConflictOwners).Append(")");
+                else sb.Append("on");
+            }
+            else sb.Append(item);
+            foreach (var k in Keys)
+            {
+                sb.Append(", ").Append(Names[(int)k]).Append(' ').Append(Show(k, Get(item, k)));
+                if (item != null && Own(item, k)) sb.Append('*');
+            }
+            return sb.ToString();
         }
 
         // Kept in the user data folder, so mod managers and mod updates do not wipe it.
         public static void Init()
         {
-            try { FilePath = Path.Combine(Path.Combine(GameIO.GetUserGameDataDir(), "ViewmodelTuner"), "settings.txt"); }
+            try
+            {
+                var dir = Path.Combine(GameIO.GetUserGameDataDir(), "ViewmodelTuner");
+                settingsPath = Path.Combine(dir, "settings.txt");
+                weaponsPath = Path.Combine(dir, "weapons.txt");
+            }
             catch (Exception e) { Log.Warning("[ViewmodelTuner] no settings folder: " + e.Message); }
             Load();
         }
+
+        static IEnumerable<KeyValuePair<string, string>> Lines(string path, Action<string> onSection)
+        {
+            foreach (var raw in File.ReadAllLines(path))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                if (line.StartsWith("[") && line.EndsWith("]")) { onSection(line.Substring(1, line.Length - 2).Trim()); continue; }
+                int i = line.IndexOf('=');
+                if (i < 1) continue;
+                yield return new KeyValuePair<string, string>(line.Substring(0, i).Trim().ToLowerInvariant(), line.Substring(i + 1).Trim().ToLowerInvariant());
+            }
+        }
+
+        static bool Bool(string s) { return s == "1" || s == "true" || s == "on"; }
 
         public static void Load()
         {
             try
             {
-                if (FilePath == null || !File.Exists(FilePath)) return;
-                foreach (var raw in File.ReadAllLines(FilePath))
+                if (settingsPath != null && File.Exists(settingsPath))
                 {
-                    var line = raw.Trim();
-                    int i = line.IndexOf('=');
-                    if (line.StartsWith("#") || i < 1) continue;
-                    Set(line.Substring(0, i).Trim().ToLowerInvariant(), line.Substring(i + 1).Trim().ToLowerInvariant());
+                    foreach (var kv in Lines(settingsPath, _ => { }))
+                    {
+                        K k; float f;
+                        if (kv.Key == "enabled") Enabled = Bool(kv.Value);
+                        else if (kv.Key == "fovcontrol") FovOn = Bool(kv.Value);
+                        else if (TryKey(kv.Key, out k) && TryValue(k, kv.Value, out f)) Global[k] = f;
+                    }
                 }
             }
-            catch (Exception e) { Log.Warning("[ViewmodelTuner] could not read settings: " + e.Message); }
+            catch (Exception e) { Log.Warning("[ViewmodelTuner] could not read settings.txt: " + e.Message); }
+
+            try
+            {
+                if (weaponsPath != null && File.Exists(weaponsPath))
+                {
+                    string item = null;
+                    foreach (var kv in Lines(weaponsPath, s => item = s.Length > 0 ? s : null))
+                    {
+                        K k; float f;
+                        if (item == null || !TryKey(kv.Key, out k) || !TryValue(k, kv.Value, out f)) continue;
+                        Vals w;
+                        if (!Weapons.TryGetValue(item, out w)) Weapons[item] = w = new Vals();
+                        w[k] = f;
+                    }
+                }
+            }
+            catch (Exception e) { Log.Warning("[ViewmodelTuner] could not read weapons.txt: " + e.Message); }
+            Version++;
         }
 
         public static void Save()
         {
+            if (settingsPath == null) return;
             try
             {
-                if (FilePath == null) return;
-                var ci = CultureInfo.InvariantCulture;
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllText(FilePath,
-                    "# Viewmodel Tuner settings. Change them in game with the 'vm' console command (F1) or Options > Video > Viewmodel.\n" +
-                    "enabled=" + (Enabled ? "1" : "0") + "\nfov=" + Fov.ToString(ci) + "\nads=" + (AdsOn ? AdsFov : 0).ToString(ci) +
-                    "\nx=" + X.ToString(ci) + "\ny=" + Y.ToString(ci) + "\nz=" + Z.ToString(ci) + "\n");
+                Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
+                var sb = new StringBuilder();
+                sb.Append("# Viewmodel Tuner settings for all weapons. Change them in game with the 'vm' console command (F1) or Options > Video > Viewmodel.\n");
+                sb.Append("# fovcontrol=0 leaves the weapon FOV to the game or to another mod. ads=0 keeps the game's own view while aiming.\n");
+                sb.Append("enabled=").Append(Enabled ? "1" : "0").Append('\n');
+                sb.Append("fovcontrol=").Append(FovOn ? "1" : "0").Append('\n');
+                foreach (var k in Keys) sb.Append(Names[(int)k]).Append('=').Append(F(Get(null, k))).Append('\n');
+                File.WriteAllText(settingsPath, sb.ToString());
+
+                sb.Length = 0;
+                sb.Append("# Viewmodel Tuner settings for single weapons, by item name. A weapon lists only what differs from settings.txt;\n");
+                sb.Append("# everything else follows settings.txt. Remove a weapon's section to put it back on the global settings.\n");
+                sb.Append("# Easiest to change in game: hold the weapon, then Options > Video > Viewmodel > Apply To, or 'vm weapon' in the F1 console.\n");
+                var items = new List<string>(Weapons.Keys);
+                items.Sort(StringComparer.Ordinal);
+                foreach (var item in items)
+                {
+                    sb.Append('\n').Append('[').Append(item).Append("]\n");
+                    var w = Weapons[item];
+                    foreach (var k in Keys) if (w[k].HasValue) sb.Append(Names[(int)k]).Append('=').Append(F(w[k].Value)).Append('\n');
+                }
+                File.WriteAllText(weaponsPath, sb.ToString());
             }
             catch (Exception e) { Log.Warning("[ViewmodelTuner] could not save settings: " + e.Message); }
+        }
+    }
+
+    // A copy of all settings, so the options window can tell what changed and put it back on Discard.
+    public sealed class Snapshot
+    {
+        bool enabled, fovOn;
+        Vals global;
+        Dictionary<string, Vals> weapons;
+
+        public static Snapshot Take()
+        {
+            var s = new Snapshot { enabled = Cfg.Enabled, fovOn = Cfg.FovOn, global = Cfg.Global.Clone(), weapons = new Dictionary<string, Vals>(StringComparer.Ordinal) };
+            foreach (var kv in Cfg.Weapons) s.weapons[kv.Key] = kv.Value.Clone();
+            return s;
+        }
+
+        public bool Matches()
+        {
+            if (enabled != Cfg.Enabled || fovOn != Cfg.FovOn || !global.Same(Cfg.Global) || weapons.Count != Cfg.Weapons.Count) return false;
+            foreach (var kv in weapons)
+            {
+                Vals w;
+                if (!Cfg.Weapons.TryGetValue(kv.Key, out w) || !w.Same(kv.Value)) return false;
+            }
+            return true;
+        }
+
+        public void Restore()
+        {
+            if (Matches()) return;
+            Cfg.Enabled = enabled;
+            Cfg.FovOn = fovOn;
+            Cfg.Global = global.Clone();
+            Cfg.Weapons = new Dictionary<string, Vals>(StringComparer.Ordinal);
+            foreach (var kv in weapons) Cfg.Weapons[kv.Key] = kv.Value.Clone();
+            Cfg.Version++;
         }
     }
 
@@ -112,23 +304,119 @@ namespace ViewmodelTuner
         static vp_FPWeapon current;
         static float vanillaFov = -1f;
         static int appliedVersion;
+        static string appliedItem;
+        static bool fovTouched;   // we changed the FOV, so it has to be put back once FOV control is switched off
         static float nextTry;
+
+        static string profItem;
+        static int profVersion = -1;
+        static float[] prof;
+
+        static bool? conflict;
+        public static string ConflictOwners = "";
+
+        public static bool AdsOurs;   // the item in hand has no aiming FOV of its own (no scope), so the aiming FOV is ours or vanilla
+
+        public static float VanillaFov { get { return vanillaFov; } }
+        public static vp_FPWeapon Weapon { get { return current; } }
+
+        public static bool ConflictKnown { get { return conflict.HasValue; } }
+
+        // Another mod that patches how the weapon FOV is applied (for example Custom FPV FOV) owns the FOV then.
+        public static bool FovConflict
+        {
+            get
+            {
+                if (!conflict.HasValue) DetectConflict();
+                return conflict.Value;
+            }
+        }
+
+        public static bool FovActive { get { return Cfg.Enabled && Cfg.FovOn && !FovConflict; } }
+
+        static void DetectConflict()
+        {
+            var owners = new List<string>();
+            try
+            {
+                foreach (var name in new[] { "UpdateZoom", "SnapZoom" })
+                {
+                    var m = AccessTools.Method(typeof(vp_FPWeapon), name);
+                    var info = m != null ? Harmony.GetPatchInfo(m) : null;
+                    if (info == null) continue;
+                    foreach (var o in info.Owners)
+                        if (o != Main.HarmonyId && !owners.Contains(o)) owners.Add(o);
+                }
+            }
+            catch (Exception e) { Log.Warning("[ViewmodelTuner] could not check for other FOV mods: " + e.Message); }
+            ConflictOwners = string.Join(", ", owners.ToArray());
+            conflict = owners.Count > 0;
+            if (conflict.Value) Log.Out("[ViewmodelTuner] another mod changes the weapon FOV (" + ConflictOwners + "), so Viewmodel Tuner leaves the FOV alone and only moves the weapon");
+        }
+
+        public static EntityPlayerLocal Player()
+        {
+            var gm = GameManager.Instance;
+            var world = gm != null ? gm.World : null;
+            return world != null ? world.GetPrimaryPlayer() : null;
+        }
+
+        public static ItemClass HeldItem()
+        {
+            var p = Player();
+            var inv = p != null ? p.inventory : null;
+            return inv != null ? inv.holdingItem : null;
+        }
+
+        public static string HeldName()
+        {
+            var ic = HeldItem();
+            return ic != null ? ic.Name : null;
+        }
+
+        // The item's name in the player's language; the internal name when items are not loaded (main menu).
+        public static string ItemLabel(string item)
+        {
+            var ic = ItemClass.GetItemClass(item);
+            var name = ic != null ? ic.GetLocalizedItemName() : null;
+            return string.IsNullOrEmpty(name) ? item : name;
+        }
+
+        public static bool Aiming()
+        {
+            var p = Player();
+            return p != null && p.AimingGun;
+        }
+
+        // Values for the item in hand, recalculated when the item or the settings change.
+        public static float[] Current
+        {
+            get
+            {
+                var item = HeldName();
+                if (prof == null || profVersion != Cfg.Version || !string.Equals(item, profItem, StringComparison.Ordinal))
+                {
+                    prof = Cfg.Effective(item);
+                    profItem = item;
+                    profVersion = Cfg.Version;
+                }
+                return prof;
+            }
+        }
+
+        public static Vector3 Offset
+        {
+            get { var p = Current; return new Vector3(p[(int)K.X], p[(int)K.Y], p[(int)K.Z]); }
+        }
 
         public static string AdsFovString
         {
             get
             {
-                if (Cfg.AdsOn) return Cfg.AdsFov.ToString(CultureInfo.InvariantCulture);
+                float ads = Current[(int)K.Ads];
+                if (ads > 0f) return Mathf.RoundToInt(ads).ToString(CultureInfo.InvariantCulture);
                 return vanillaFov > 0f ? Mathf.RoundToInt(vanillaFov).ToString(CultureInfo.InvariantCulture) : null;
             }
-        }
-
-        public static bool Aiming()
-        {
-            var gm = GameManager.Instance;
-            var world = gm != null ? gm.World : null;
-            var p = world != null ? world.GetPrimaryPlayer() : null;
-            return p != null && p.AimingGun;
         }
 
         public static void Tick(vp_FPWeapon w)
@@ -139,27 +427,34 @@ namespace ViewmodelTuner
                 current = w;
                 vanillaFov = w.originalRenderingFieldOfView;
                 appliedVersion = 0;
+                fovTouched = false;
                 Log.Out("[ViewmodelTuner] vanilla weapon fov " + vanillaFov.ToString(CultureInfo.InvariantCulture));
             }
-            float want = Cfg.Enabled ? Cfg.Fov : vanillaFov;
-            bool changed = appliedVersion != Cfg.Version;
-            if (!changed && Mathf.Abs(w.RenderingFieldOfView - want) < 0.01f) return;
+            var p = Current;
+            var item = profItem;
+            bool fovOn = FovActive;
+            bool doFov = fovOn || fovTouched;
+            float want = fovOn ? p[(int)K.Fov] : vanillaFov;
+            bool changed = appliedVersion != Cfg.Version || !string.Equals(appliedItem, item, StringComparison.Ordinal);
+            if (!changed && (!doFov || Mathf.Abs(w.RenderingFieldOfView - want) < 0.01f)) return;
             if (!changed && Time.unscaledTime < nextTry) return;
             bool aiming = Aiming();
             if (!changed && aiming) return;
             nextTry = Time.unscaledTime + 0.25f;
             appliedVersion = Cfg.Version;
+            appliedItem = item;
 
-            w.originalRenderingFieldOfView = want;
-            var st = w.DefaultState;
-            if (st != null && st.Preset != null) st.Preset.SetFieldValue("RenderingFieldOfView", want);
-            if (!aiming)
+            if (doFov)
             {
-                w.RenderingFieldOfView = want;
-                if (w.m_Wielded) w.PositionOffset = w.DefaultPosition + w.AimingPositionOffset;
+                w.originalRenderingFieldOfView = want;
+                var st = w.DefaultState;
+                if (st != null && st.Preset != null) st.Preset.SetFieldValue("RenderingFieldOfView", want);
+                if (!aiming) w.RenderingFieldOfView = want;
+                fovTouched = fovOn;
             }
+            if (!aiming && w.m_Wielded) w.PositionOffset = w.DefaultPosition + w.AimingPositionOffset;
             w.Refresh();
-            if (!aiming) w.SnapZoom();
+            if (!aiming && doFov) w.SnapZoom();
         }
     }
 
@@ -175,7 +470,7 @@ namespace ViewmodelTuner
     {
         public static void Postfix(ref Vector3 __result)
         {
-            if (Cfg.Enabled && !Applier.Aiming()) __result += Cfg.Offset;
+            if (Cfg.Enabled && !Applier.Aiming()) __result += Applier.Offset;
         }
     }
 
@@ -185,9 +480,32 @@ namespace ViewmodelTuner
     {
         public static void Postfix(string _propertyName, string _originalValue, ref string __result)
         {
-            if (!Cfg.Enabled || _propertyName != "WeaponCameraFOV" || __result != _originalValue) return;
+            if (_propertyName != "WeaponCameraFOV") return;
+            Applier.AdsOurs = __result == _originalValue;
+            if (!Applier.AdsOurs || !Applier.FovActive) return;
             var s = Applier.AdsFovString;
             if (s != null) __result = s;
+        }
+    }
+
+    // Screen-space particles on the weapon (muzzle flash and similar) are made for the vanilla weapon FOV.
+    // The game resets their scale every frame, so scale them here to keep their on-screen size at other FOVs.
+    [HarmonyPatch(typeof(CameraMatrixOverride), "UpdateRendererList")]
+    public static class Patch_ParticleScale
+    {
+        static readonly List<ScreenSpaceParticleAspectScaler> found = new List<ScreenSpaceParticleAspectScaler>();
+
+        public static void Postfix(CameraMatrixOverride __instance)
+        {
+            var w = Applier.Weapon;
+            if (w == null || !ReferenceEquals(__instance, w.CameraMatrixOverride) || !Applier.FovActive || Applier.VanillaFov <= 0f) return;
+            if (Applier.Aiming() && !Applier.AdsOurs) return;   // a scope's own aiming FOV is vanilla behaviour, leave it
+            float r = Mathf.Tan(__instance.fov * 0.5f * Mathf.Deg2Rad) / Mathf.Tan(Applier.VanillaFov * 0.5f * Mathf.Deg2Rad);
+            if (Mathf.Abs(r - 1f) < 0.001f) return;
+            __instance.GetComponentsInChildren(found);
+            foreach (var s in found)
+                if (s != null && s.isActiveAndEnabled) s.transform.localScale *= r;
+            found.Clear();
         }
     }
 
@@ -195,19 +513,67 @@ namespace ViewmodelTuner
     [HarmonyPatch(typeof(XUiC_OptionsVideo), "Init")]
     public static class Patch_OptionsMenu
     {
+        // Shared by the rows of one options window.
+        sealed class Page
+        {
+            public readonly List<Action> Refresh = new List<Action>();
+            public Snapshot Saved = Snapshot.Take();
+            public string Item;        // weapon being edited, null = all weapons
+            public string HeldItem;
+            public int LastAds = Cfg.DefAds;
+
+            public void RefreshAll() { foreach (var r in Refresh) r(); }
+        }
+
         public static void Postfix(XUiC_OptionsVideo __instance)
         {
             try
             {
-                Bool(__instance, "VmTunerEnabled", () => Cfg.Enabled, v => Cfg.Enabled = v, true);
-                Int(__instance, "VmTunerFov", () => Cfg.Fov, v => Cfg.Fov = v, Cfg.DefFov);
-                Cm(__instance, "VmTunerHeight", () => Cfg.Y, v => Cfg.Y = v, Cfg.DefY);
-                Cm(__instance, "VmTunerSide", () => Cfg.X, v => Cfg.X = v, 0f);
-                Cm(__instance, "VmTunerDepth", () => Cfg.Z, v => Cfg.Z = v, 0f);
-                Bool(__instance, "VmTunerAdsOn", () => Cfg.AdsOn, v => Cfg.AdsOn = v, false);
-                Int(__instance, "VmTunerAds", () => Cfg.AdsFov, v => Cfg.AdsFov = v, Cfg.DefAds);
+                var pg = new Page();
+                var w = __instance;
+                // These two are for all weapons; Defaults while editing one weapon leaves them as they are.
+                Bool(pg, w, "VmTunerEnabled", () => Cfg.Enabled, v => { Cfg.Enabled = v; Cfg.Version++; }, () => pg.Item == null || Cfg.Enabled);
+                Bool(pg, w, "VmTunerFovOn", () => Cfg.FovOn, v => { Cfg.FovOn = v; Cfg.Version++; }, () => pg.Item == null || Cfg.FovOn);
+                Scope(pg, w);
+                Int(pg, w, "VmTunerFov", () => Mathf.RoundToInt(Live(pg, K.Fov)), v => SetLive(pg, K.Fov, v), () => Mathf.RoundToInt(Def(pg, K.Fov)));
+                Cm(pg, w, "VmTunerHeight", K.Y);
+                Cm(pg, w, "VmTunerSide", K.X);
+                Cm(pg, w, "VmTunerDepth", K.Z);
+                Bool(pg, w, "VmTunerAdsOn", () => Live(pg, K.Ads) > 0f, v => SetLive(pg, K.Ads, v ? pg.LastAds : 0f), () => Def(pg, K.Ads) > 0f);
+                // LastAds is the number in the Aiming Weapon FOV row; turning Change FOV When Aiming on uses it.
+                Int(pg, w, "VmTunerAds",
+                    () => { float a = Live(pg, K.Ads); if (a > 0f) pg.LastAds = Mathf.RoundToInt(a); return pg.LastAds; },
+                    v => { pg.LastAds = v; if (Live(pg, K.Ads) > 0f) SetLive(pg, K.Ads, v); },
+                    () => Def(pg, K.Ads) > 0f ? Mathf.RoundToInt(Def(pg, K.Ads)) : Cfg.DefAds);
+
+                var fovOn = Entry(w, "VmTunerFovOn");
+                var fc = fovOn != null ? fovOn.comboGeneric as XUiC_ComboBoxBool : null;
+                if (fc != null && Applier.FovConflict) fc.CustomValueFormatter = _ => Localization.Get("xuiVmTunerFovOtherMod");
+
+                // A reset on the Weapons tab changes what the Viewmodel rows show, so they must not keep old values.
+                var list = w.GetChildByType<XUiC_VmWeapons>();
+                if (list != null) list.Changed = pg.RefreshAll;
+                else Log.Warning("[ViewmodelTuner] Weapons tab not found in menu");
             }
             catch (Exception e) { Log.Error("[ViewmodelTuner] could not set up the options tab: " + e); }
+        }
+
+        static float Live(Page pg, K k) { return Cfg.Get(pg.Item, k); }
+        static float Def(Page pg, K k) { return pg.Item == null ? Cfg.Default(k) : Cfg.Get(null, k); }   // a weapon's default is the global value
+
+        static void SetLive(Page pg, K k, float f)
+        {
+            if (pg.Item == null) Cfg.SetGlobal(k, f);
+            else Cfg.SetWeapon(pg.Item, k, f);
+        }
+
+        // Runs when the window opens: remember the settings for Discard and pick what to edit.
+        static void Begin(Page pg)
+        {
+            pg.Saved = Snapshot.Take();
+            pg.HeldItem = Applier.HeldName();
+            // Open on the weapon in hand if it has its own settings, so the menu shows what is in use.
+            pg.Item = pg.HeldItem != null && Cfg.Weapons.ContainsKey(pg.HeldItem) ? pg.HeldItem : null;
         }
 
         static XUiC_OptionEntryCustom Entry(XUiC_OptionsVideo w, string name)
@@ -217,43 +583,203 @@ namespace ViewmodelTuner
             return c;
         }
 
-        // get/set talk to the live settings; 'saved' is what Discard goes back to.
-        static void Bind<T>(XUiC_OptionEntryCustom e, Func<T> getLive, Action<T> setLive, Func<T> getUi, Action<T> setUi, T def, Func<T, T, bool> same)
+        // getLive/setLive talk to the settings being edited (all weapons or one weapon).
+        static void Bind<T>(Page pg, XUiC_OptionEntryCustom e, Func<T> getLive, Action<T> setLive, Func<T> getUi, Action<T> setUi, Func<T> getDef, Func<T, T, bool> same)
         {
-            T saved = getLive();
-            e.GetSettingValue = () => { saved = getLive(); setUi(saved); };
-            e.DiscardChanges = () => setUi(saved);
-            e.IsChangedDelegate = () => !same(getUi(), saved);
-            e.IsDefaultDelegate = () => same(getUi(), def);
-            e.ResetDefaults = () => setUi(def);
+            Action refresh = () => setUi(getLive());
+            pg.Refresh.Add(refresh);
+            e.GetSettingValue = () => { Begin(pg); refresh(); };
+            // Refresh every row, so none is left showing a discarded value that a later Apply would save again.
+            e.DiscardChanges = () => { pg.Saved.Restore(); pg.RefreshAll(); };
+            e.IsChangedDelegate = () => !pg.Saved.Matches();
+            e.IsDefaultDelegate = () => same(getUi(), getDef());
+            e.ResetDefaults = () => setUi(getDef());
             e.ApplyChanges = immediate =>
             {
                 T v = getUi();
-                if (!same(v, getLive())) { setLive(v); Cfg.Version++; }
-                if (!immediate) { saved = v; Cfg.Save(); }
+                if (!same(v, getLive())) setLive(v);
+                if (!immediate && !pg.Saved.Matches()) { Cfg.Save(); pg.Saved = Snapshot.Take(); }
             };
         }
 
-        static void Bool(XUiC_OptionsVideo w, string name, Func<bool> get, Action<bool> set, bool def)
+        static void Bool(Page pg, XUiC_OptionsVideo w, string name, Func<bool> get, Action<bool> set, Func<bool> def)
         {
             var e = Entry(w, name); if (e == null) return;
             var c = e.comboGeneric as XUiC_ComboBoxBool; if (c == null) return;
-            Bind(e, get, set, () => c.Value, v => c.Value = v, def, (a, b) => a == b);
+            Bind(pg, e, get, set, () => c.Value, v => c.Value = v, def, (a, b) => a == b);
         }
 
-        static void Int(XUiC_OptionsVideo w, string name, Func<int> get, Action<int> set, int def)
+        static void Int(Page pg, XUiC_OptionsVideo w, string name, Func<int> get, Action<int> set, Func<int> def)
         {
             var e = Entry(w, name); if (e == null) return;
             var c = e.comboGeneric as XUiC_ComboBoxInt; if (c == null) return;
-            Bind(e, get, set, () => (int)c.Value, v => c.Value = v, def, (a, b) => a == b);
+            Bind(pg, e, get, set, () => (int)c.Value, v => c.Value = v, def, (a, b) => a == b);
         }
 
         // The menu shows centimetres, the game uses metres.
-        static void Cm(XUiC_OptionsVideo w, string name, Func<float> get, Action<float> set, float def)
+        static void Cm(Page pg, XUiC_OptionsVideo w, string name, K k)
         {
             var e = Entry(w, name); if (e == null) return;
             var c = e.comboGeneric as XUiC_ComboBoxFloat; if (c == null) return;
-            Bind(e, get, set, () => (float)Math.Round(c.Value / 100.0, 3), v => c.Value = Math.Round(v * 100.0, 1), def, (a, b) => Math.Abs(a - b) < 0.0004f);
+            Bind(pg, e, () => Live(pg, k), v => SetLive(pg, k, v), () => (float)Math.Round(c.Value / 100.0, 3), v => c.Value = Math.Round(v * 100.0, 1),
+                () => Def(pg, k), (a, b) => Math.Abs(a - b) < 0.0004f);
+        }
+
+        // Apply To: All Weapons, or only the weapon in hand. Not a setting itself, so it never counts as a change.
+        static void Scope(Page pg, XUiC_OptionsVideo w)
+        {
+            var e = Entry(w, "VmTunerScope"); if (e == null) return;
+            var c = e.comboGeneric as XUiC_ComboBoxBool; if (c == null) return;
+            c.CustomValueFormatter = v => v && pg.HeldItem != null
+                ? string.Format(Localization.Get("xuiVmTunerThisWeapon"), Applier.ItemLabel(pg.HeldItem))
+                : Localization.Get("xuiVmTunerAllWeapons");
+            // UpdateLabel too, so the name is right even when only the weapon in hand changed.
+            e.GetSettingValue = () => { Begin(pg); c.Value = pg.Item != null; c.UpdateLabel(); };
+            e.DiscardChanges = () => { };
+            e.IsChangedDelegate = () => false;
+            e.IsDefaultDelegate = () => true;
+            e.ResetDefaults = () => { };
+            e.ApplyChanges = immediate =>
+            {
+                if (c.Value && pg.HeldItem == null) c.Value = false;   // nothing in hand, for example in the main menu
+                string want = c.Value ? pg.HeldItem : null;
+                if (string.Equals(want, pg.Item, StringComparison.Ordinal)) return;
+                pg.Item = want;
+                pg.RefreshAll();
+            };
+        }
+    }
+
+    // Video options > Weapons tab: the values for all weapons, then every weapon with its own settings, each with Reset.
+    // White values are the weapon's own, grey ones follow All Weapons. Resets wait for Apply like any other change.
+    // Found by the XUi as controller="ViewmodelTuner.VmWeapons, ViewmodelTuner".
+    [UnityEngine.Scripting.Preserve]
+    public class XUiC_VmWeapons : XUiController
+    {
+        public const int Rows = 40;
+        static readonly Color32 Own = new Color32(255, 255, 255, 255), Inherited = new Color32(128, 128, 128, 255);
+        static readonly string[] Ids = { "Fov", "Ads", "X", "Y", "Z" };   // label ids per value, same order as K
+
+        sealed class Row
+        {
+            public XUiController Root, Reset;
+            public XUiV_Label Name;
+            public readonly XUiV_Label[] Vals = new XUiV_Label[5];
+            public string Item;
+        }
+
+        readonly List<Row> rows = new List<Row>();
+        Row all;
+        XUiController empty;
+        int shownVersion = -1;
+
+        public Action Changed = () => { };   // set by the Viewmodel tab, so its rows follow a reset made here
+
+        public override void Init()
+        {
+            base.Init();
+            all = MakeRow("VmTunerWAll");
+            if (all != null && all.Reset != null) all.Reset.ViewComponent.IsVisible = false;
+            for (int i = 0; i < Rows; i++)
+            {
+                var r = MakeRow("VmTunerW" + i);
+                if (r == null) break;
+                if (r.Reset != null) r.Reset.OnPress += (_s, _b) => ResetOne(r.Item);
+                rows.Add(r);
+            }
+            empty = GetChildById("VmTunerWEmpty");
+            var resetAll = GetChildById("VmTunerWResetAll");
+            if (resetAll != null) resetAll.OnPress += (_s, _b) => ResetAll();
+        }
+
+        Row MakeRow(string id)
+        {
+            var root = GetChildById(id);
+            if (root == null) return null;
+            var r = new Row { Root = root, Reset = root.GetChildById(id + "Reset"), Name = LabelIn(root, id + "Name") };
+            for (int i = 0; i < Ids.Length; i++) r.Vals[i] = LabelIn(root, id + Ids[i]);
+            return r;
+        }
+
+        static XUiV_Label LabelIn(XUiController root, string id)
+        {
+            var c = root.GetChildById(id);
+            return c != null ? c.ViewComponent as XUiV_Label : null;
+        }
+
+        public override void OnOpen()
+        {
+            base.OnOpen();
+            Fill();
+        }
+
+        public override void Update(float _dt)
+        {
+            base.Update(_dt);
+            if (shownVersion != Cfg.Version) Fill();
+        }
+
+        void ResetOne(string item)
+        {
+            if (item == null || !Cfg.Weapons.ContainsKey(item)) return;
+            Cfg.ClearWeapon(item);
+            Changed();
+        }
+
+        void ResetAll()
+        {
+            if (Cfg.Weapons.Count == 0) return;
+            Cfg.Weapons.Clear();
+            Cfg.Version++;
+            Changed();
+        }
+
+        static string Show(K k, float f)
+        {
+            if (k == K.Ads) return f > 0f ? Mathf.RoundToInt(f).ToString(CultureInfo.InvariantCulture) : Localization.Get("xuiVmTunerAdsGame");
+            if (k == K.Fov) return Mathf.RoundToInt(f).ToString(CultureInfo.InvariantCulture);
+            return (f * 100f).ToString("0.0", CultureInfo.InvariantCulture);   // centimetres, like the Viewmodel tab
+        }
+
+        void Fill()
+        {
+            shownVersion = Cfg.Version;
+            SetRow(all, null);
+            var items = new List<string>(Cfg.Weapons.Keys);
+            items.Sort((a, b) => string.Compare(Applier.ItemLabel(a), Applier.ItemLabel(b), StringComparison.CurrentCultureIgnoreCase));
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                bool overflow = i == rows.Count - 1 && items.Count > rows.Count;
+                if (overflow)
+                {
+                    // More weapons than rows: the last row points to the console list instead.
+                    r.Item = null;
+                    r.Root.ViewComponent.IsVisible = true;
+                    if (r.Name != null) r.Name.Text = string.Format(Localization.Get("xuiVmTunerMore"), items.Count - rows.Count + 1);
+                    foreach (var l in r.Vals) if (l != null) l.Text = "";
+                    if (r.Reset != null) r.Reset.ViewComponent.IsVisible = false;
+                }
+                else if (i < items.Count) SetRow(r, items[i]);
+                else { r.Item = null; r.Root.ViewComponent.IsVisible = false; }
+            }
+            if (empty != null) empty.ViewComponent.IsVisible = items.Count == 0;
+        }
+
+        static void SetRow(Row r, string item)
+        {
+            if (r == null) return;
+            r.Item = item;
+            r.Root.ViewComponent.IsVisible = true;
+            if (r.Reset != null && item != null) r.Reset.ViewComponent.IsVisible = true;
+            if (r.Name != null) r.Name.Text = item == null ? Localization.Get("xuiVmTunerAllWeapons") : Applier.ItemLabel(item);
+            foreach (var k in Cfg.Keys)
+            {
+                var l = r.Vals[(int)k];
+                if (l == null) continue;
+                l.Text = Show(k, Cfg.Get(item, k));
+                l.Color = item == null || Cfg.Own(item, k) ? Own : Inherited;
+            }
         }
     }
 
@@ -266,28 +792,89 @@ namespace ViewmodelTuner
         public override string getDescription() { return "Viewmodel Tuner: weapon FOV and position"; }
         public override string getHelp()
         {
-            return "vm                settings\n" +
-                   "vm fov 60         hip weapon FOV, higher = further away (vanilla 45)\n" +
-                   "vm y -0.03        height, negative = lower\n" +
-                   "vm x 0.01         sideways, positive = right\n" +
-                   "vm z 0.02         depth, positive = further\n" +
-                   "vm ads 0          aiming FOV, 0 = vanilla\n" +
-                   "vm on | off | reset";
+            return "Settings for all weapons:\n" +
+                   "vm                   settings\n" +
+                   "vm fov 60            hip weapon FOV, higher = further away (vanilla 45)\n" +
+                   "vm fov on | off      off leaves the weapon FOV to the game or another mod\n" +
+                   "vm y -0.03           height, negative = lower\n" +
+                   "vm x 0.01            sideways, positive = right\n" +
+                   "vm z 0.02            depth, positive = further\n" +
+                   "vm ads 50            aiming FOV, 0 = game default\n" +
+                   "vm on | off | reset\n" +
+                   "Settings for the weapon in your hands (the rest follows the settings above):\n" +
+                   "vm weapon            its settings, * = its own value\n" +
+                   "vm weapon fov 55     same names as above: fov, ads, x, y, z\n" +
+                   "vm weapon clear      back to the settings for all weapons\n" +
+                   "vm weapon clear all  every weapon back to the settings for all weapons\n" +
+                   "vm weapon list       all weapons with their own settings";
         }
+
         public override void Execute(List<string> _params, CommandSenderInfo _senderInfo)
         {
             var o = SingletonMonoBehaviour<SdtdConsole>.Instance;
-            if (_params.Count == 0) { o.Output("[ViewmodelTuner] " + Cfg.Describe()); return; }
-            var k = _params[0].ToLowerInvariant();
-            bool ok = true;
-            if (k == "on") Cfg.Enabled = true;
-            else if (k == "off") Cfg.Enabled = false;
-            else if (k == "reset") Cfg.Reset();
-            else ok = _params.Count >= 2 && k != "enabled" && Cfg.Set(k, _params[1].Replace(',', '.').ToLowerInvariant());
-            if (!ok) { o.Output(getHelp()); return; }
+            var a = new List<string>();
+            foreach (var s in _params) a.Add(s.ToLowerInvariant());
+            if (a.Count == 0) { Show(o); return; }
+            if (a[0] == "weapon" || a[0] == "w") { Weapon(o, _params, a); return; }
+
+            K k; float f;
+            if (a[0] == "on") Cfg.Enabled = true;
+            else if (a[0] == "off") Cfg.Enabled = false;
+            else if (a[0] == "reset") Cfg.Reset();
+            else if (a.Count >= 2 && a[0] == "fov" && (a[1] == "on" || a[1] == "off")) Cfg.FovOn = a[1] == "on";
+            else if (a.Count >= 2 && Cfg.TryKey(a[0], out k) && Cfg.TryValue(k, a[1], out f)) Cfg.SetGlobal(k, f);
+            else { o.Output(getHelp()); return; }
             Cfg.Version++;
             Cfg.Save();
-            o.Output("[ViewmodelTuner] " + Cfg.Describe());
+            Show(o);
+        }
+
+        static void Show(SdtdConsole o)
+        {
+            o.Output("[ViewmodelTuner] all weapons: " + Cfg.Describe(null));
+            var item = Applier.HeldName();
+            if (item != null && Cfg.Weapons.ContainsKey(item)) o.Output("[ViewmodelTuner] in hand: " + Cfg.Describe(item));
+        }
+
+        void Weapon(SdtdConsole o, List<string> raw, List<string> a)
+        {
+            if (a.Count >= 2 && a[1] == "list")
+            {
+                if (Cfg.Weapons.Count == 0) { o.Output("[ViewmodelTuner] no weapon has its own settings"); return; }
+                var items = new List<string>(Cfg.Weapons.Keys);
+                items.Sort(StringComparer.Ordinal);
+                foreach (var it in items) o.Output("[ViewmodelTuner] " + Cfg.Describe(it));
+                return;
+            }
+            if (a.Count >= 3 && a[1] == "clear" && a[2] == "all")
+            {
+                int n = Cfg.Weapons.Count;
+                Cfg.Weapons.Clear();
+                Cfg.Version++;
+                Cfg.Save();
+                o.Output("[ViewmodelTuner] cleared " + n + " weapon(s); all weapons use the same settings again");
+                return;
+            }
+            // 'vm weapon clear <item>' also works for a weapon that is not in hand, for example one from the list.
+            if (a.Count >= 3 && a[1] == "clear")
+            {
+                string name = raw[2];
+                if (!Cfg.Weapons.ContainsKey(name)) { o.Output("[ViewmodelTuner] no own settings for " + name + " (names are case-sensitive, see 'vm weapon list')"); return; }
+                Cfg.ClearWeapon(name);
+                Cfg.Save();
+                o.Output("[ViewmodelTuner] " + name + " uses the settings for all weapons again");
+                return;
+            }
+
+            var item = Applier.HeldName();
+            if (item == null) { o.Output("[ViewmodelTuner] hold a weapon in game first"); return; }
+            K k; float f;
+            if (a.Count == 1) { o.Output("[ViewmodelTuner] " + Cfg.Describe(item)); return; }
+            if (a[1] == "clear") Cfg.ClearWeapon(item);
+            else if (a.Count >= 3 && Cfg.TryKey(a[1], out k) && Cfg.TryValue(k, a[2], out f)) Cfg.SetWeapon(item, k, f);
+            else { o.Output(getHelp()); return; }
+            Cfg.Save();
+            o.Output("[ViewmodelTuner] " + Cfg.Describe(item));
         }
     }
 }

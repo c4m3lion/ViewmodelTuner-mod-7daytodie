@@ -7,12 +7,70 @@
 				<scrollview clippingsoftness="0,10" anchor_top="#parent,1,0" anchor_bottom="buttons,1,10">
 					<grid pos="8,-20" cols="1" cell_width="700" cell_height="45" repeat_content="false" arrangement="horizontal">
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerEnabled" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerFovOn" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerScope" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerFov" prefname="" type="ComboBoxInt" value_min="40" value_max="100" value_increment="1" value_wrap="false" format_string="0" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerHeight" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerSide" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerDepth" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerAdsOn" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerAds" prefname="" type="ComboBoxInt" value_min="40" value_max="100" value_increment="1" value_wrap="false" format_string="0" apply_immediately="true" />
+					</grid>
+				</scrollview>
+			</rect>
+		</rect>
+
+		<!-- Weapons tab: list of weapons with their own settings, filled by ViewmodelTuner.XUiC_VmWeapons. Rows are templates from templates.xml. -->
+		<rect controller="TabSelectorTab" tab_key="xuiOptionsVideoVmTunerWeapons">
+			<rect name="scrollarea" width="1200" height="750" on_scroll="true" gamepad_selectable="false" snap="false">
+				<options_scrollbar />
+				<scrollview clippingsoftness="0,10" anchor_top="#parent,1,0" anchor_bottom="buttons,1,10">
+					<grid pos="8,-20" cols="1" cell_width="700" cell_height="45" repeat_content="false" arrangement="horizontal" controller="ViewmodelTuner.VmWeapons, ViewmodelTuner">
+						<vmtuner_weaponheader />
+						<vmtuner_weaponrow name="VmTunerWAll" />
+						<rect name="VmTunerWEmpty" width="1150" height="45">
+							<label depth="2" pos="10,-27" width="1130" height="30" font_size="26" color="[lightGrey]" justify="left" pivot="left" text_key="xuiVmTunerNoWeapons" />
+						</rect>
+						<vmtuner_weaponrow name="VmTunerW0" />
+						<vmtuner_weaponrow name="VmTunerW1" />
+						<vmtuner_weaponrow name="VmTunerW2" />
+						<vmtuner_weaponrow name="VmTunerW3" />
+						<vmtuner_weaponrow name="VmTunerW4" />
+						<vmtuner_weaponrow name="VmTunerW5" />
+						<vmtuner_weaponrow name="VmTunerW6" />
+						<vmtuner_weaponrow name="VmTunerW7" />
+						<vmtuner_weaponrow name="VmTunerW8" />
+						<vmtuner_weaponrow name="VmTunerW9" />
+						<vmtuner_weaponrow name="VmTunerW10" />
+						<vmtuner_weaponrow name="VmTunerW11" />
+						<vmtuner_weaponrow name="VmTunerW12" />
+						<vmtuner_weaponrow name="VmTunerW13" />
+						<vmtuner_weaponrow name="VmTunerW14" />
+						<vmtuner_weaponrow name="VmTunerW15" />
+						<vmtuner_weaponrow name="VmTunerW16" />
+						<vmtuner_weaponrow name="VmTunerW17" />
+						<vmtuner_weaponrow name="VmTunerW18" />
+						<vmtuner_weaponrow name="VmTunerW19" />
+						<vmtuner_weaponrow name="VmTunerW20" />
+						<vmtuner_weaponrow name="VmTunerW21" />
+						<vmtuner_weaponrow name="VmTunerW22" />
+						<vmtuner_weaponrow name="VmTunerW23" />
+						<vmtuner_weaponrow name="VmTunerW24" />
+						<vmtuner_weaponrow name="VmTunerW25" />
+						<vmtuner_weaponrow name="VmTunerW26" />
+						<vmtuner_weaponrow name="VmTunerW27" />
+						<vmtuner_weaponrow name="VmTunerW28" />
+						<vmtuner_weaponrow name="VmTunerW29" />
+						<vmtuner_weaponrow name="VmTunerW30" />
+						<vmtuner_weaponrow name="VmTunerW31" />
+						<vmtuner_weaponrow name="VmTunerW32" />
+						<vmtuner_weaponrow name="VmTunerW33" />
+						<vmtuner_weaponrow name="VmTunerW34" />
+						<vmtuner_weaponrow name="VmTunerW35" />
+						<vmtuner_weaponrow name="VmTunerW36" />
+						<vmtuner_weaponrow name="VmTunerW37" />
+						<vmtuner_weaponrow name="VmTunerW38" />
+						<vmtuner_weaponrow name="VmTunerW39" />
 					</grid>
 				</scrollview>
 			</rect>
