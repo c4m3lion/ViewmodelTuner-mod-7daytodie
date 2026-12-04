@@ -17,9 +17,15 @@ GAME_DIR="/path/to/7 Days To Die" CSC="csc" ./build.sh
 
 `CSC` can be any C# compiler command, for example `dotnet /path/to/csc.dll`. Change the version in `ViewmodelTuner/ModInfo.xml`.
 
+Without a .NET SDK, the Roslyn `csc.exe` that ships with Mono or Proton's wine-mono also works when run on the .NET runtime with `tools/csc.runtimeconfig.json`:
+
+```bash
+GAME_DIR="/path/to/7 Days To Die" CSC="dotnet exec --runtimeconfig tools/csc.runtimeconfig.json /path/to/Roslyn/csc.exe" ./build.sh
+```
+
 ## How it works
 
-Harmony patches on `vp_FPWeapon.Update` (weapon FOV), `vp_FPWeapon.DefaultPosition` (position when not aiming), `ItemValue.GetPropertyOverride` (weapon FOV while aiming), `CameraMatrixOverride.UpdateRendererList` (size of screen-space weapon particles) and `XUiC_OptionsVideo.Init` (the Viewmodel options tab). The Weapons options tab has its own controller, `XUiC_VmWeapons`, with its row layout in `Config/XUi_Menu/templates.xml`.
+Harmony patches on `vp_FPWeapon.Update` (weapon FOV), `vp_FPWeapon.DefaultPosition` (position when not aiming), `ItemValue.GetPropertyOverride` (weapon FOV while aiming), `CameraMatrixOverride.UpdateRendererList` (size of screen-space weapon particles), `ItemActionLauncher.instantiateProjectile` (with `arrowfix=1` only: puts a loaded arrow on the bow when the game left it on the hand; fixed in game 3.5) and `XUiC_OptionsVideo.Init` (the Viewmodel options tab). The Weapons options tab has its own controller, `XUiC_VmWeapons`, with its row layout in `Config/XUi_Menu/templates.xml`.
 
 Settings live in the user data folder under `ViewmodelTuner/`: `settings.txt` for all weapons and `weapons.txt` for single weapons by item name, listing only the values that differ. The weapon in hand uses its own values and the global ones for the rest.
 

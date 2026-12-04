@@ -11,9 +11,11 @@ namespace ViewmodelTuner
     public class Main : IModApi
     {
         public const string HarmonyId = "c4m3lion.viewmodeltuner";
+        public static string Version = "?";   // from ModInfo.xml
 
         public void InitMod(Mod _modInstance)
         {
+            Version = _modInstance.VersionString;
             if (GameManager.IsDedicatedServer)
             {
                 Log.Out("[ViewmodelTuner] client-side only mod");
@@ -22,7 +24,7 @@ namespace ViewmodelTuner
             Cfg.Init();
             // Patch one class at a time, so a game update that breaks one part leaves the rest working.
             var harmony = new Harmony(HarmonyId);
-            foreach (var t in new[] { typeof(Patch_Update), typeof(Patch_DefaultPosition), typeof(Patch_AdsFov), typeof(Patch_ParticleScale), typeof(Patch_OptionsMenu) })
+            foreach (var t in new[] { typeof(Patch_Update), typeof(Patch_DefaultPosition), typeof(Patch_AdsFov), typeof(Patch_ParticleScale), typeof(Patch_ArrowJoint), typeof(Patch_OptionsMenu) })
             {
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Log.Error("[ViewmodelTuner] " + t.Name + " failed (game version not supported?): " + e.Message); }
@@ -53,6 +55,7 @@ namespace ViewmodelTuner
 
         public static bool Enabled = true;
         public static bool FovOn = true;   // false = never touch the weapon FOV, only the position
+        public static bool ArrowFix;       // put a bow's loaded arrow back on the bow; off because game 3.5 fixes it itself
         public static Vals Global = Defaults();
         public static Dictionary<string, Vals> Weapons = new Dictionary<string, Vals>(StringComparer.Ordinal);
         public static int Version = 1;     // goes up on every change, so the weapon gets updated
@@ -76,7 +79,7 @@ namespace ViewmodelTuner
             }
         }
 
-        public static void Reset() { Enabled = true; FovOn = true; Global = Defaults(); Version++; }
+        public static void Reset() { Enabled = true; FovOn = true; ArrowFix = false; Global = Defaults(); Version++; }
 
         public static float Clamp(K k, float f)
         {
@@ -156,6 +159,7 @@ namespace ViewmodelTuner
                 if (!FovOn) sb.Append("off");
                 else if (Applier.ConflictKnown && Applier.FovConflict) sb.Append("left to another mod (").Append(Applier.ConflictOwners).Append(")");
                 else sb.Append("on");
+                if (ArrowFix) sb.Append(", arrow fix on");
             }
             else sb.Append(item);
             foreach (var k in Keys)
@@ -205,6 +209,7 @@ namespace ViewmodelTuner
                         K k; float f;
                         if (kv.Key == "enabled") Enabled = Bool(kv.Value);
                         else if (kv.Key == "fovcontrol") FovOn = Bool(kv.Value);
+                        else if (kv.Key == "arrowfix") ArrowFix = Bool(kv.Value);
                         else if (TryKey(kv.Key, out k) && TryValue(k, kv.Value, out f)) Global[k] = f;
                     }
                 }
@@ -241,6 +246,8 @@ namespace ViewmodelTuner
                 sb.Append("# fovcontrol=0 leaves the weapon FOV to the game or to another mod. ads=0 keeps the game's own view while aiming.\n");
                 sb.Append("enabled=").Append(Enabled ? "1" : "0").Append('\n');
                 sb.Append("fovcontrol=").Append(FovOn ? "1" : "0").Append('\n');
+                sb.Append("# arrowfix=1 puts a bow's loaded arrow back on the bow when the game leaves it on the hand (fixed by the game in 3.5).\n");
+                sb.Append("arrowfix=").Append(ArrowFix ? "1" : "0").Append('\n');
                 foreach (var k in Keys) sb.Append(Names[(int)k]).Append('=').Append(F(Get(null, k))).Append('\n');
                 File.WriteAllText(settingsPath, sb.ToString());
 
@@ -265,20 +272,20 @@ namespace ViewmodelTuner
     // A copy of all settings, so the options window can tell what changed and put it back on Discard.
     public sealed class Snapshot
     {
-        bool enabled, fovOn;
+        bool enabled, fovOn, arrowFix;
         Vals global;
         Dictionary<string, Vals> weapons;
 
         public static Snapshot Take()
         {
-            var s = new Snapshot { enabled = Cfg.Enabled, fovOn = Cfg.FovOn, global = Cfg.Global.Clone(), weapons = new Dictionary<string, Vals>(StringComparer.Ordinal) };
+            var s = new Snapshot { enabled = Cfg.Enabled, fovOn = Cfg.FovOn, arrowFix = Cfg.ArrowFix, global = Cfg.Global.Clone(), weapons = new Dictionary<string, Vals>(StringComparer.Ordinal) };
             foreach (var kv in Cfg.Weapons) s.weapons[kv.Key] = kv.Value.Clone();
             return s;
         }
 
         public bool Matches()
         {
-            if (enabled != Cfg.Enabled || fovOn != Cfg.FovOn || !global.Same(Cfg.Global) || weapons.Count != Cfg.Weapons.Count) return false;
+            if (enabled != Cfg.Enabled || fovOn != Cfg.FovOn || arrowFix != Cfg.ArrowFix || !global.Same(Cfg.Global) || weapons.Count != Cfg.Weapons.Count) return false;
             foreach (var kv in weapons)
             {
                 Vals w;
@@ -292,6 +299,7 @@ namespace ViewmodelTuner
             if (Matches()) return;
             Cfg.Enabled = enabled;
             Cfg.FovOn = fovOn;
+            Cfg.ArrowFix = arrowFix;
             Cfg.Global = global.Clone();
             Cfg.Weapons = new Dictionary<string, Vals>(StringComparer.Ordinal);
             foreach (var kv in weapons) Cfg.Weapons[kv.Key] = kv.Value.Clone();
@@ -509,6 +517,40 @@ namespace ViewmodelTuner
         }
     }
 
+    // Game bug fix, only when arrowfix is on (off by default: game 3.5 fixes it), and then also with the mod itself off.
+    // A loaded arrow can end up on the hand instead of the bow and float next to it, for example after starting the game
+    // with a bow equipped. The launcher remembers the bow's ProjectileJoint when its action data is made; if the held model
+    // was rebuilt since, that joint is gone and the game falls back to the right hand with no offset.
+    // Put the arrow on the joint of the model in hand instead, the way the game does when the joint is found.
+    [HarmonyPatch(typeof(ItemActionLauncher), "instantiateProjectile")]
+    public static class Patch_ArrowJoint
+    {
+        static bool logged;
+
+        public static void Postfix(ItemActionData __0, Vector3 __1, Transform __result)
+        {
+            if (!Cfg.ArrowFix) return;
+            var d = __0 as ItemActionLauncher.ItemActionDataLauncher;
+            if (d == null || __result == null || d.invData == null) return;
+            var model = d.invData.model;
+            if (model == null) return;
+            var joint = d.projectileJointT;
+            if (joint != null && joint.IsChildOf(model)) return;   // the game found the right joint
+            joint = model.FindInChilds("ProjectileJoint", false);
+            if (joint == null) return;
+            d.projectileJointT = joint;
+            __result.SetParent(joint, false);
+            __result.SetLocalPositionAndRotation(__1, Quaternion.identity);
+            __result.localScale = Vector3.one;
+            Utils.SetLayerRecursively(__result.gameObject, joint.gameObject.layer);
+            if (!logged)
+            {
+                logged = true;
+                Log.Out("[ViewmodelTuner] put a loaded arrow back on " + model.name + " (the game had it on the hand)");
+            }
+        }
+    }
+
     // Video options > Viewmodel tab. Uses the game's own custom option entries.
     [HarmonyPatch(typeof(XUiC_OptionsVideo), "Init")]
     public static class Patch_OptionsMenu
@@ -545,6 +587,8 @@ namespace ViewmodelTuner
                     () => { float a = Live(pg, K.Ads); if (a > 0f) pg.LastAds = Mathf.RoundToInt(a); return pg.LastAds; },
                     v => { pg.LastAds = v; if (Live(pg, K.Ads) > 0f) SetLive(pg, K.Ads, v); },
                     () => Def(pg, K.Ads) > 0f ? Mathf.RoundToInt(Def(pg, K.Ads)) : Cfg.DefAds);
+                // For all weapons, like the two switches at the top. Takes effect on the next arrow the game loads.
+                Bool(pg, w, "VmTunerArrowFix", () => Cfg.ArrowFix, v => { Cfg.ArrowFix = v; Cfg.Version++; }, () => pg.Item == null ? false : Cfg.ArrowFix);
 
                 var fovOn = Entry(w, "VmTunerFovOn");
                 var fc = fovOn != null ? fovOn.comboGeneric as XUiC_ComboBoxBool : null;
@@ -801,12 +845,14 @@ namespace ViewmodelTuner
                    "vm z 0.02            depth, positive = further\n" +
                    "vm ads 50            aiming FOV, 0 = game default\n" +
                    "vm on | off | reset\n" +
+                   "vm arrowfix on | off put a bow's floating arrow back on the bow (game bug fixed in 3.5)\n" +
                    "Settings for the weapon in your hands (the rest follows the settings above):\n" +
                    "vm weapon            its settings, * = its own value\n" +
                    "vm weapon fov 55     same names as above: fov, ads, x, y, z\n" +
                    "vm weapon clear      back to the settings for all weapons\n" +
                    "vm weapon clear all  every weapon back to the settings for all weapons\n" +
-                   "vm weapon list       all weapons with their own settings";
+                   "vm weapon list       all weapons with their own settings\n" +
+                   "vm debug             write weapon and arrow details to the log, for bug reports";
         }
 
         public override void Execute(List<string> _params, CommandSenderInfo _senderInfo)
@@ -816,17 +862,133 @@ namespace ViewmodelTuner
             foreach (var s in _params) a.Add(s.ToLowerInvariant());
             if (a.Count == 0) { Show(o); return; }
             if (a[0] == "weapon" || a[0] == "w") { Weapon(o, _params, a); return; }
+            if (a[0] == "debug") { DebugDump(o); return; }
 
             K k; float f;
             if (a[0] == "on") Cfg.Enabled = true;
             else if (a[0] == "off") Cfg.Enabled = false;
             else if (a[0] == "reset") Cfg.Reset();
             else if (a.Count >= 2 && a[0] == "fov" && (a[1] == "on" || a[1] == "off")) Cfg.FovOn = a[1] == "on";
+            else if (a.Count >= 2 && a[0] == "arrowfix" && (a[1] == "on" || a[1] == "off")) Cfg.ArrowFix = a[1] == "on";
             else if (a.Count >= 2 && Cfg.TryKey(a[0], out k) && Cfg.TryValue(k, a[1], out f)) Cfg.SetGlobal(k, f);
             else { o.Output(getHelp()); return; }
             Cfg.Version++;
             Cfg.Save();
             Show(o);
+        }
+
+        static string PathOf(Transform t)
+        {
+            if (t == null) return "none";
+            var s = t.name;
+            for (var p = t.parent; p != null; p = p.parent) s = p.name + "/" + s;
+            return s;
+        }
+
+        static string LayerOf(GameObject g) { return g == null ? "-" : g.layer + " (" + LayerMask.LayerToName(g.layer) + ")"; }
+
+        static bool Under(Transform t, Component parent) { return t != null && parent != null && t.IsChildOf(parent.transform); }
+
+        static string Describe(Renderer r, CameraMatrixOverride cmo)
+        {
+            var sb = new StringBuilder(r.name);
+            sb.Append(": enabled ").Append(r.enabled).Append(", visible ").Append(r.isVisible).Append(", shadows ").Append(r.shadowCastingMode)
+              .Append(", layer ").Append(LayerOf(r.gameObject)).Append(", weapon fov applied ").Append(cmo != null && cmo.overriddenRenderers.Contains(r)).Append(", shaders");
+            foreach (var m in r.sharedMaterials) sb.Append(' ').Append(m != null && m.shader != null ? m.shader.name : "none");
+            return sb.ToString();
+        }
+
+        // 'vm debug': where the weapon, its camera and the arrows on the bow are, and how they are drawn. Written to the log.
+        static void DebugDump(SdtdConsole o)
+        {
+            var p = Applier.Player();
+            if (p == null) { o.Output("[ViewmodelTuner] in game only"); return; }
+            Action<string> say = s => Log.Out("[ViewmodelTuner] debug: " + s);
+            var w = Applier.Weapon;
+            var cmo = w != null ? w.CameraMatrixOverride : null;
+            var cam = cmo != null ? cmo.referenceCamera : null;
+            say("version " + Main.Version + ", " + (p.bFirstPersonView ? "first person" : "third person") + ", aiming " + p.AimingGun + ", held " + Applier.HeldName() + ", settings " + Cfg.Describe(null));
+            say("fp weapon " + PathOf(w != null ? w.transform : null) + ", layer " + LayerOf(w != null ? w.gameObject : null)
+                + ", weapon fov " + (w != null ? w.RenderingFieldOfView : 0f) + ", offset " + (w != null ? w.PositionOffset.ToString("F3") : "-"));
+            if (cmo != null)
+                say("weapon fov override on " + PathOf(cmo.transform) + ", fov " + cmo.fov + ", " + cmo.overriddenRenderers.Count + " renderers, camera "
+                    + (cam != null ? cam.name + " fov " + cam.fieldOfView + " mask " + cam.cullingMask.ToString("X8") : "none"));
+            var d = p.inventory != null ? p.inventory.holdingItemData : null;
+            var model = d != null ? d.model : null;
+            say("item model " + PathOf(model) + ", layer " + LayerOf(model != null ? model.gameObject : null)
+                + ", under fp weapon " + Under(model, w) + ", under fov override " + Under(model, cmo));
+            if (model != null)
+            {
+                int n = 0;
+                foreach (var r in model.GetComponentsInChildren<Renderer>(true)) { if (n++ >= 4) break; say("  item renderer " + Describe(r, cmo)); }
+            }
+            var hand = p.emodel != null ? p.emodel.GetRightHandTransform() : null;
+            say("right hand " + PathOf(hand) + ", under fp weapon " + Under(hand, w));
+            // Every bow joint on the player (third person) and under the camera (first person), to see where the arrow belongs.
+            var seen = new HashSet<Transform>();
+            foreach (var root in new[] { p.transform, cam != null ? cam.transform : null, w != null ? w.transform : null })
+            {
+                if (root == null) continue;
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name != "ProjectileJoint" || !seen.Add(t)) continue;
+                    say("joint " + PathOf(t) + ", layer " + LayerOf(t.gameObject) + ", active " + t.gameObject.activeInHierarchy
+                        + ", under fp weapon " + Under(t, w) + ", under fov override " + Under(t, cmo)
+                        + ", camera-local " + (cam != null ? cam.transform.InverseTransformPoint(t.position).ToString("F3") : "-"));
+                }
+            }
+            Func<Vector3, string> local = v => cam != null ? cam.transform.InverseTransformPoint(v).ToString("F3") : "-";
+
+            // Arrows made for a launcher, inactive ones too. Shot arrows lying in the world are skipped.
+            int arrows = 0;
+            foreach (var pm in UnityEngine.Object.FindObjectsOfType<ProjectileMoveScript>(true))
+            {
+                var t = pm.transform;
+                if (t.parent == null || t.parent.name == "WorldProjectileContainer") continue;
+                arrows++;
+                say("arrow " + PathOf(t) + ", layer " + LayerOf(t.gameObject) + ", active " + t.gameObject.activeInHierarchy + ", script enabled " + pm.enabled
+                    + ", under fp weapon " + Under(t, w) + ", under fov override " + Under(t, cmo) + ", under item model " + (model != null && t.IsChildOf(model))
+                    + ", layer drawn by camera " + (cam != null && (cam.cullingMask & (1 << t.gameObject.layer)) != 0) + ", camera-local " + local(t.position));
+                foreach (var r in t.GetComponentsInChildren<Renderer>(true)) say("  arrow renderer " + Describe(r, cmo));
+            }
+            if (arrows == 0) say("no launcher arrow found");
+
+            // Everything drawn under the camera, so a mesh that moves with the view shows up whatever it is called.
+            var listed = new HashSet<Renderer>();
+            if (cam != null)
+            {
+                foreach (var r in cam.GetComponentsInChildren<Renderer>(true))
+                {
+                    listed.Add(r);
+                    say("camera renderer " + PathOf(r.transform) + ", mesh " + MeshName(r) + ", active " + r.gameObject.activeInHierarchy + ", "
+                        + Describe(r, cmo) + ", camera-local " + local(r.bounds.center));
+                }
+            }
+            // Anything else named like an arrow, for example on the third-person body or loose under the player.
+            int odd = 0;
+            foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
+            {
+                if (listed.Contains(r)) continue;
+                var parent = r.transform.parent;
+                if (parent != null && parent.parent != null && parent.parent.name == "WorldProjectileContainer") continue;
+                if (parent != null && parent.name == "WorldProjectileContainer") continue;
+                string names = r.name + " " + (parent != null ? parent.name : "") + " " + MeshName(r);
+                if (names.IndexOf("arrow", StringComparison.OrdinalIgnoreCase) < 0 && names.IndexOf("projectile", StringComparison.OrdinalIgnoreCase) < 0
+                    && names.IndexOf("ammo", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (++odd > 40) { say("more arrow-like renderers not listed"); break; }
+                say("arrow-like renderer " + PathOf(r.transform) + ", mesh " + MeshName(r) + ", active " + r.gameObject.activeInHierarchy + ", "
+                    + Describe(r, cmo) + ", camera-local " + local(r.bounds.center));
+            }
+            o.Output("[ViewmodelTuner] debug info written to the log (" + arrows + " launcher arrow(s), " + listed.Count + " camera renderer(s), " + odd + " arrow-like)");
+        }
+
+        static string MeshName(Renderer r)
+        {
+            Mesh m = null;
+            var sk = r as SkinnedMeshRenderer;
+            if (sk != null) m = sk.sharedMesh;
+            else { var mf = r.GetComponent<MeshFilter>(); if (mf != null) m = mf.sharedMesh; }
+            return m != null ? m.name : "-";
         }
 
         static void Show(SdtdConsole o)

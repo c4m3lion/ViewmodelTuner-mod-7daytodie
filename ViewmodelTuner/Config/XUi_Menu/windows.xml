@@ -15,6 +15,7 @@
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerDepth" prefname="" type="ComboBoxFloat" value_min="-15" value_max="15" value_increment="0.5" value_wrap="false" format_string="0.0" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerAdsOn" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
 						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerAds" prefname="" type="ComboBoxInt" value_min="40" value_max="100" value_increment="1" value_wrap="false" format_string="0" apply_immediately="true" />
+						<options_combo_custom name_localization_prefix="xuiOptionsVideo" name="VmTunerArrowFix" prefname="" type="ComboBoxBool" localization_prefix="xuiComboOnOff" apply_immediately="true" />
 					</grid>
 				</scrollview>
 			</rect>
