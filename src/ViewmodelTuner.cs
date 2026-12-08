@@ -24,7 +24,8 @@ namespace ViewmodelTuner
             Cfg.Init();
             // Patch one class at a time, so a game update that breaks one part leaves the rest working.
             var harmony = new Harmony(HarmonyId);
-            foreach (var t in new[] { typeof(Patch_Update), typeof(Patch_DefaultPosition), typeof(Patch_AdsFov), typeof(Patch_ParticleScale), typeof(Patch_ArrowJoint), typeof(Patch_OptionsMenu) })
+            foreach (var t in new[] { typeof(Patch_Update), typeof(Patch_DefaultPosition), typeof(Patch_AdsFov), typeof(Patch_ParticleScale), typeof(Patch_ArrowJoint),
+                typeof(Patch_Zoom), typeof(Patch_ZoomLook), typeof(Patch_OptionsMenu) })
             {
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Log.Error("[ViewmodelTuner] " + t.Name + " failed (game version not supported?): " + e.Message); }
@@ -56,6 +57,45 @@ namespace ViewmodelTuner
         public static bool Enabled = true;
         public static bool FovOn = true;   // false = never touch the weapon FOV, only the position
         public static bool ArrowFix;       // put a bow's loaded arrow back on the bow; off because game 3.5 fixes it itself
+
+        // Zoom (see Zoom): a Unity key name ("None" = off), hold or toggle, and the camera FOV while zoomed.
+        public const string DefZoomKey = "Z";
+        public const int DefZoomFov = 25, MinZoomFov = 10, MaxZoomFov = 60;
+        public static string ZoomKey = DefZoomKey;
+        public static bool ZoomToggle;
+        public static int ZoomFov = DefZoomFov;
+        static string parsedKey;
+        static KeyCode parsedCode;
+
+        public static KeyCode ZoomKeyCode
+        {
+            get
+            {
+                if (parsedKey != ZoomKey) { parsedKey = ZoomKey; parsedCode = ParseKey(ZoomKey); }
+                return parsedCode;
+            }
+        }
+
+        // Any Unity KeyCode name, case ignored; off and none turn zoom off. Returns false for an unknown key.
+        public static bool SetZoomKey(string s)
+        {
+            s = (s ?? "").Trim();
+            if (s.Length == 0 || s.Equals("off", StringComparison.OrdinalIgnoreCase) || s.Equals("none", StringComparison.OrdinalIgnoreCase)) { ZoomKey = "None"; return true; }
+            var kc = ParseKey(s);
+            if (kc == KeyCode.None) return false;
+            ZoomKey = kc.ToString();
+            return true;
+        }
+
+        static KeyCode ParseKey(string s)
+        {
+            int dummy;
+            if (string.IsNullOrEmpty(s) || int.TryParse(s, out dummy)) return KeyCode.None;   // a bare number is not a key name
+            try { return (KeyCode)Enum.Parse(typeof(KeyCode), s, true); }
+            catch { return KeyCode.None; }
+        }
+
+        public static int ClampZoomFov(float f) { return Mathf.RoundToInt(Mathf.Clamp(f, MinZoomFov, MaxZoomFov)); }
         public static Vals Global = Defaults();
         public static Dictionary<string, Vals> Weapons = new Dictionary<string, Vals>(StringComparer.Ordinal);
         public static int Version = 1;     // goes up on every change, so the weapon gets updated
@@ -79,7 +119,13 @@ namespace ViewmodelTuner
             }
         }
 
-        public static void Reset() { Enabled = true; FovOn = true; ArrowFix = false; Global = Defaults(); Version++; }
+        public static void Reset()
+        {
+            Enabled = true; FovOn = true; ArrowFix = false;
+            ZoomKey = DefZoomKey; ZoomToggle = false; ZoomFov = DefZoomFov;
+            Global = Defaults();
+            Version++;
+        }
 
         public static float Clamp(K k, float f)
         {
@@ -160,6 +206,9 @@ namespace ViewmodelTuner
                 else if (Applier.ConflictKnown && Applier.FovConflict) sb.Append("left to another mod (").Append(Applier.ConflictOwners).Append(")");
                 else sb.Append("on");
                 if (ArrowFix) sb.Append(", arrow fix on");
+                sb.Append(", zoom ");
+                if (ZoomKeyCode == KeyCode.None) sb.Append("off");
+                else sb.Append(ZoomKey).Append(ZoomToggle ? " toggle " : " hold ").Append(ZoomFov);
             }
             else sb.Append(item);
             foreach (var k in Keys)
@@ -210,6 +259,9 @@ namespace ViewmodelTuner
                         if (kv.Key == "enabled") Enabled = Bool(kv.Value);
                         else if (kv.Key == "fovcontrol") FovOn = Bool(kv.Value);
                         else if (kv.Key == "arrowfix") ArrowFix = Bool(kv.Value);
+                        else if (kv.Key == "zoomkey") { if (!SetZoomKey(kv.Value)) Log.Warning("[ViewmodelTuner] unknown zoomkey '" + kv.Value + "', keeping " + ZoomKey); }
+                        else if (kv.Key == "zoommode") ZoomToggle = kv.Value == "toggle";
+                        else if (kv.Key == "zoomfov") { float zf; if (float.TryParse(kv.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out zf)) ZoomFov = ClampZoomFov(zf); }
                         else if (TryKey(kv.Key, out k) && TryValue(k, kv.Value, out f)) Global[k] = f;
                     }
                 }
@@ -248,6 +300,11 @@ namespace ViewmodelTuner
                 sb.Append("fovcontrol=").Append(FovOn ? "1" : "0").Append('\n');
                 sb.Append("# arrowfix=1 puts a bow's loaded arrow back on the bow when the game leaves it on the hand (fixed by the game in 3.5).\n");
                 sb.Append("arrowfix=").Append(ArrowFix ? "1" : "0").Append('\n');
+                sb.Append("# zoomkey is a Unity key name: Z, X, C, LeftAlt, Mouse2 (middle button), Mouse3 and Mouse4 (side buttons), None turns zoom off.\n");
+                sb.Append("# zoommode is hold or toggle. zoomfov is the field of view while zoomed, ").Append(MinZoomFov).Append(" to ").Append(MaxZoomFov).Append(", lower is closer.\n");
+                sb.Append("zoomkey=").Append(ZoomKey).Append('\n');
+                sb.Append("zoommode=").Append(ZoomToggle ? "toggle" : "hold").Append('\n');
+                sb.Append("zoomfov=").Append(ZoomFov.ToString(CultureInfo.InvariantCulture)).Append('\n');
                 foreach (var k in Keys) sb.Append(Names[(int)k]).Append('=').Append(F(Get(null, k))).Append('\n');
                 File.WriteAllText(settingsPath, sb.ToString());
 
@@ -272,20 +329,24 @@ namespace ViewmodelTuner
     // A copy of all settings, so the options window can tell what changed and put it back on Discard.
     public sealed class Snapshot
     {
-        bool enabled, fovOn, arrowFix;
+        bool enabled, fovOn, arrowFix, zoomToggle;
+        string zoomKey;
+        int zoomFov;
         Vals global;
         Dictionary<string, Vals> weapons;
 
         public static Snapshot Take()
         {
-            var s = new Snapshot { enabled = Cfg.Enabled, fovOn = Cfg.FovOn, arrowFix = Cfg.ArrowFix, global = Cfg.Global.Clone(), weapons = new Dictionary<string, Vals>(StringComparer.Ordinal) };
+            var s = new Snapshot { enabled = Cfg.Enabled, fovOn = Cfg.FovOn, arrowFix = Cfg.ArrowFix,
+                zoomKey = Cfg.ZoomKey, zoomToggle = Cfg.ZoomToggle, zoomFov = Cfg.ZoomFov, global = Cfg.Global.Clone(), weapons = new Dictionary<string, Vals>(StringComparer.Ordinal) };
             foreach (var kv in Cfg.Weapons) s.weapons[kv.Key] = kv.Value.Clone();
             return s;
         }
 
         public bool Matches()
         {
-            if (enabled != Cfg.Enabled || fovOn != Cfg.FovOn || arrowFix != Cfg.ArrowFix || !global.Same(Cfg.Global) || weapons.Count != Cfg.Weapons.Count) return false;
+            if (enabled != Cfg.Enabled || fovOn != Cfg.FovOn || arrowFix != Cfg.ArrowFix
+                || zoomKey != Cfg.ZoomKey || zoomToggle != Cfg.ZoomToggle || zoomFov != Cfg.ZoomFov || !global.Same(Cfg.Global) || weapons.Count != Cfg.Weapons.Count) return false;
             foreach (var kv in weapons)
             {
                 Vals w;
@@ -300,6 +361,9 @@ namespace ViewmodelTuner
             Cfg.Enabled = enabled;
             Cfg.FovOn = fovOn;
             Cfg.ArrowFix = arrowFix;
+            Cfg.ZoomKey = zoomKey;
+            Cfg.ZoomToggle = zoomToggle;
+            Cfg.ZoomFov = zoomFov;
             Cfg.Global = global.Clone();
             Cfg.Weapons = new Dictionary<string, Vals>(StringComparer.Ordinal);
             foreach (var kv in weapons) Cfg.Weapons[kv.Key] = kv.Value.Clone();
@@ -517,6 +581,105 @@ namespace ViewmodelTuner
         }
     }
 
+    // Zoom key, like OptiFine's zoom: narrows the camera FOV while the key is held (or after a press, in toggle mode).
+    // The game sets the camera FOV every LateUpdate when not aiming, so narrowing it right after never adds up.
+    // Aiming has its own zoom and the game does not reset the FOV then, so zoom stays out of the way while aiming.
+    // The weapon keeps its own FOV, so only the world zooms.
+    public static class Zoom
+    {
+        const float EaseTime = 0.12f;   // seconds to zoom fully in or out
+
+        public static float Amount;            // 0 = normal view, 1 = fully zoomed
+        public static float LookScale = 1f;    // look speed factor while zoomed, used by Patch_ZoomLook
+        static bool toggled;
+        static float lastSet = -1f, lastBase;  // what we set and what the game had, in case the game did not reset it
+
+        public static void Tick(EntityPlayerLocal p)
+        {
+            var key = Cfg.ZoomKeyCode;
+            bool dead = p.IsDead();
+            bool free = key != KeyCode.None && !dead && !p.AimingGun && !UiOpen(p);
+            bool want;
+            if (Cfg.ZoomToggle)
+            {
+                if (key == KeyCode.None || dead) toggled = false;
+                else if (free && Input.GetKeyDown(key)) toggled = !toggled;
+                want = toggled && !p.AimingGun;
+            }
+            else
+            {
+                toggled = false;
+                want = free && Input.GetKey(key);
+            }
+            Amount = Mathf.MoveTowards(Amount, want ? 1f : 0f, Time.unscaledDeltaTime / EaseTime);
+            LookScale = 1f;
+
+            var cam = p.playerCamera;
+            if (cam == null) return;
+            bool untouched = lastSet > 0f && Mathf.Abs(cam.fieldOfView - lastSet) < 0.001f;   // the game did not set it this frame
+            if (Amount <= 0f || p.AimingGun)
+            {
+                if (untouched && !p.AimingGun) cam.fieldOfView = lastBase;   // put the game's value back
+                lastSet = -1f;
+                return;
+            }
+            float baseFov = untouched ? lastBase : cam.fieldOfView;
+            float fov = Mathf.Lerp(baseFov, Mathf.Min(baseFov, Cfg.ZoomFov), Mathf.SmoothStep(0f, 1f, Amount));
+            cam.fieldOfView = fov;
+            lastBase = baseFov;
+            lastSet = fov;
+            LookScale = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) / Mathf.Tan(baseFov * 0.5f * Mathf.Deg2Rad);
+        }
+
+        static bool UiOpen(EntityPlayerLocal p)
+        {
+            var ui = p.PlayerUI;
+            var wm = ui != null ? ui.windowManager : null;
+            return wm != null && (wm.IsInputActive() || wm.IsModalWindowOpen() || wm.IsCursorWindowOpen());
+        }
+    }
+
+    [HarmonyPatch(typeof(EntityPlayerLocal), "LateUpdate")]
+    public static class Patch_Zoom
+    {
+        static bool failed;
+
+        public static void Postfix(EntityPlayerLocal __instance)
+        {
+            if (failed) return;
+            try { Zoom.Tick(__instance); }
+            catch (Exception e) { failed = true; Log.Error("[ViewmodelTuner] zoom turned off after an error: " + e); }
+        }
+    }
+
+    // Slower look while zoomed, so the view turns as fast on screen as without zoom (the game does the same while aiming).
+    // The look speed is swapped in only for the game's look code and put back right after.
+    [HarmonyPatch(typeof(PlayerMoveController), "Update")]
+    public static class Patch_ZoomLook
+    {
+        static bool scaled;
+        static Vector2 mouse, mouseSet, pad, padSet;
+
+        public static void Prefix(PlayerMoveController __instance)
+        {
+            scaled = Zoom.LookScale < 0.999f;
+            if (!scaled) return;
+            mouse = __instance.mouseLookSensitivity;
+            pad = __instance.controllerLookSensitivity;
+            __instance.mouseLookSensitivity = mouseSet = mouse * Zoom.LookScale;
+            __instance.controllerLookSensitivity = padSet = pad * Zoom.LookScale;
+        }
+
+        public static void Postfix(PlayerMoveController __instance)
+        {
+            if (!scaled) return;
+            scaled = false;
+            // Only put back what is still ours: the options may have changed the sensitivity in between.
+            if (__instance.mouseLookSensitivity == mouseSet) __instance.mouseLookSensitivity = mouse;
+            if (__instance.controllerLookSensitivity == padSet) __instance.controllerLookSensitivity = pad;
+        }
+    }
+
     // Game bug fix, only when arrowfix is on (off by default: game 3.5 fixes it), and then also with the mod itself off.
     // A loaded arrow can end up on the hand instead of the bow and float next to it, for example after starting the game
     // with a bow equipped. The launcher remembers the bow's ProjectileJoint when its action data is made; if the held model
@@ -587,6 +750,23 @@ namespace ViewmodelTuner
                     () => { float a = Live(pg, K.Ads); if (a > 0f) pg.LastAds = Mathf.RoundToInt(a); return pg.LastAds; },
                     v => { pg.LastAds = v; if (Live(pg, K.Ads) > 0f) SetLive(pg, K.Ads, v); },
                     () => Def(pg, K.Ads) > 0f ? Mathf.RoundToInt(Def(pg, K.Ads)) : Cfg.DefAds);
+                // Zoom rows are for all weapons too, so Defaults while editing one weapon leaves them alone.
+                Bool(pg, w, "VmTunerZoomMode", () => Cfg.ZoomToggle, v => { Cfg.ZoomToggle = v; Cfg.Version++; }, () => pg.Item == null ? false : Cfg.ZoomToggle);
+                Int(pg, w, "VmTunerZoomFov", () => Cfg.ZoomFov, v => { Cfg.ZoomFov = Cfg.ClampZoomFov(v); Cfg.Version++; }, () => pg.Item == null ? Cfg.DefZoomFov : Cfg.ZoomFov);
+                var zm = Entry(w, "VmTunerZoomMode");
+                var zmc = zm != null ? zm.comboGeneric as XUiC_ComboBoxBool : null;
+                if (zmc != null) zmc.CustomValueFormatter = v => Localization.Get(v ? "xuiVmTunerZoomToggle" : "xuiVmTunerZoomHold");
+                // The Zoom Key row is not an option entry, so Defaults puts the key back through the Zoom Mode row.
+                if (zm != null)
+                {
+                    var reset = zm.ResetDefaults;
+                    zm.ResetDefaults = () => { reset(); if (pg.Item == null && Cfg.ZoomKey != Cfg.DefZoomKey) { Cfg.ZoomKey = Cfg.DefZoomKey; Cfg.Version++; } };
+                }
+                // A key set on the Zoom Key row is a change like any other: Apply keeps it, Discard puts the old one back.
+                var bind = w.GetChildByType<XUiC_VmKeyBind>();
+                // The window only rechecks unsaved changes when an option row reports a change, so ask it directly.
+                if (bind != null) bind.Changed = () => { w.updateUnsavedState(); w.RefreshBindingsSelfAndChildren(); };
+                else Log.Warning("[ViewmodelTuner] Zoom Key row not found in menu");
                 // For all weapons, like the two switches at the top. Takes effect on the next arrow the game loads.
                 Bool(pg, w, "VmTunerArrowFix", () => Cfg.ArrowFix, v => { Cfg.ArrowFix = v; Cfg.Version++; }, () => pg.Item == null ? false : Cfg.ArrowFix);
 
@@ -827,6 +1007,80 @@ namespace ViewmodelTuner
         }
     }
 
+    // Viewmodel tab > Zoom Key: click the button, then press the key to use (mouse buttons too, except left and right click).
+    // Backspace or Delete turns zoom off; Esc or a second click cancels. Found by the XUi as controller="ViewmodelTuner.VmKeyBind, ViewmodelTuner".
+    [UnityEngine.Scripting.Preserve]
+    public class XUiC_VmKeyBind : XUiController
+    {
+        static KeyCode[] keys;
+        XUiV_Label label;
+        bool capturing;
+        int startFrame;
+        string shown;
+
+        public Action Changed = () => { };   // set by the Viewmodel tab, so Apply lights up
+
+        public override void Init()
+        {
+            base.Init();
+            var button = GetChildById("VmTunerZoomKeyBtn");
+            if (button == null) { Log.Warning("[ViewmodelTuner] Zoom Key button not found in menu"); return; }
+            var l = button.GetChildById("label");
+            label = l != null ? l.ViewComponent as XUiV_Label : null;
+            button.OnPress += (_s, _b) => { capturing = !capturing; startFrame = Time.frameCount; };
+        }
+
+        public override void OnOpen() { base.OnOpen(); capturing = false; shown = null; }
+        public override void OnClose() { base.OnClose(); capturing = false; }
+
+        public override void Update(float _dt)
+        {
+            base.Update(_dt);
+            if (capturing && Time.frameCount > startFrame + 1) Capture();   // skip the click that started it
+            string text = capturing ? Localization.Get("xuiVmTunerPressKey") : KeyLabel(Cfg.ZoomKey);
+            if (label != null && text != shown) { label.Text = text; shown = text; }
+        }
+
+        void Capture()
+        {
+            if (keys == null)
+            {
+                var all = new List<KeyCode>();
+                foreach (KeyCode k in Enum.GetValues(typeof(KeyCode)))
+                    if (k != KeyCode.None && k != KeyCode.Mouse0 && k != KeyCode.Mouse1) all.Add(k);   // left and right click stay for the menu and aiming
+                keys = all.ToArray();
+            }
+            foreach (var k in keys)
+            {
+                if (!Input.GetKeyDown(k)) continue;
+                capturing = false;
+                if (k == KeyCode.Escape) return;
+                string before = Cfg.ZoomKey;
+                Cfg.SetZoomKey(k == KeyCode.Backspace || k == KeyCode.Delete ? "None" : k.ToString());
+                if (Cfg.ZoomKey != before) { Cfg.Version++; Changed(); }
+                return;
+            }
+        }
+
+        // Readable key names: Mouse2 is the middle button, Mouse3 and up are side buttons; LeftAlt becomes Left Alt.
+        public static string KeyLabel(string k)
+        {
+            if (string.IsNullOrEmpty(k) || k == "None") return Localization.Get("xuiVmTunerKeyOff");
+            if (k == "Mouse2") return "Middle Mouse";
+            int n;
+            if (k.StartsWith("Mouse") && int.TryParse(k.Substring(5), out n)) return "Mouse " + (n + 1);
+            if (k.StartsWith("Alpha") && k.Length == 6) return k.Substring(5);
+            if (k.StartsWith("Keypad")) k = "Num" + k.Substring(6);
+            var sb = new StringBuilder();
+            for (int i = 0; i < k.Length; i++)
+            {
+                if (i > 0 && (char.IsUpper(k[i]) || (char.IsDigit(k[i]) && char.IsLower(k[i - 1])))) sb.Append(' ');   // F1 stays F1
+                sb.Append(k[i]);
+            }
+            return sb.ToString();
+        }
+    }
+
     public class ConsoleCmdViewmodel : ConsoleCmdAbstract
     {
         public override bool IsExecuteOnClient { get { return true; } }
@@ -846,6 +1100,10 @@ namespace ViewmodelTuner
                    "vm ads 50            aiming FOV, 0 = game default\n" +
                    "vm on | off | reset\n" +
                    "vm arrowfix on | off put a bow's floating arrow back on the bow (game bug fixed in 3.5)\n" +
+                   "Zoom:\n" +
+                   "vm zoom key Z       zoom key, any Unity key name (Mouse2 = middle mouse), off = no zoom\n" +
+                   "vm zoom hold | toggle\n" +
+                   "vm zoom fov 25      field of view while zoomed, 10 to 60, lower is closer\n" +
                    "Settings for the weapon in your hands (the rest follows the settings above):\n" +
                    "vm weapon            its settings, * = its own value\n" +
                    "vm weapon fov 55     same names as above: fov, ads, x, y, z\n" +
@@ -863,6 +1121,7 @@ namespace ViewmodelTuner
             if (a.Count == 0) { Show(o); return; }
             if (a[0] == "weapon" || a[0] == "w") { Weapon(o, _params, a); return; }
             if (a[0] == "debug") { DebugDump(o); return; }
+            if (a[0] == "zoom") { ZoomCmd(o, _params, a); return; }
 
             K k; float f;
             if (a[0] == "on") Cfg.Enabled = true;
@@ -989,6 +1248,23 @@ namespace ViewmodelTuner
             if (sk != null) m = sk.sharedMesh;
             else { var mf = r.GetComponent<MeshFilter>(); if (mf != null) m = mf.sharedMesh; }
             return m != null ? m.name : "-";
+        }
+
+        void ZoomCmd(SdtdConsole o, List<string> raw, List<string> a)
+        {
+            float f;
+            if (a.Count == 1) { }
+            else if (a[1] == "hold" || a[1] == "toggle") Cfg.ZoomToggle = a[1] == "toggle";
+            else if (a[1] == "off") Cfg.SetZoomKey("None");
+            else if (a.Count >= 3 && a[1] == "key")
+            {
+                if (!Cfg.SetZoomKey(raw[2])) { o.Output("[ViewmodelTuner] unknown key '" + raw[2] + "': use a Unity key name such as Z, F, LeftAlt, Mouse2"); return; }
+            }
+            else if (a.Count >= 3 && a[1] == "fov" && float.TryParse(a[2].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out f)) Cfg.ZoomFov = Cfg.ClampZoomFov(f);
+            else { o.Output(getHelp()); return; }
+            if (a.Count > 1) { Cfg.Version++; Cfg.Save(); }
+            o.Output("[ViewmodelTuner] " + (Cfg.ZoomKeyCode == KeyCode.None ? "zoom off"
+                : "zoom key " + Cfg.ZoomKey + ", " + (Cfg.ZoomToggle ? "toggle" : "hold") + ", fov " + Cfg.ZoomFov));
         }
 
         static void Show(SdtdConsole o)

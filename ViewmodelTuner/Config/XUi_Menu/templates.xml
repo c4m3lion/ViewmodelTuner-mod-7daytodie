@@ -14,6 +14,16 @@
 			</rect>
 		</vmtuner_weaponheader>
 
+		<!-- Viewmodel tab key binding row, looks like an option row: caption on the left, a button where the combo box would be.
+		     Clicking the button waits for a key; ViewmodelTuner.XUiC_VmKeyBind does that. The button id is the row name plus Btn. -->
+		<vmtuner_keyrow name="" caption_key="" tooltip_key="">
+			<rect name="${name}" width="1150" height="45" controller="ViewmodelTuner.VmKeyBind, ViewmodelTuner">
+				<sprite depth="1" height="46" sprite="menu_empty" type="sliced" fillcenter="false" color="64,64,64,255" />
+				<label depth="2" pos="10,-27" width="370" height="30" font_size="28" color="[white]" justify="left" pivot="left" text_key="${caption_key}" />
+				<labeledbutton name="${name}Btn" depth="3" pos="400,-6" width="750" height="34" font_size="26" caption="" upper_case="false" tooltip_key="${tooltip_key}" />
+			</rect>
+		</vmtuner_keyrow>
+
 		<!-- One Weapons tab row: name, the five values, Reset. Label ids are the row name plus Name, Fov, Ads, Y, X, Z, Reset. -->
 		<vmtuner_weaponrow name="">
 			<rect name="${name}" width="1150" height="45">

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.0
+- Zoom, like OptiFine's: hold Z to zoom the view in. Zoom Key (click, then press any key or mouse button), Zoom Mode (Hold or Toggle) and Zoom FOV in Options > Video > Viewmodel, or `vm zoom` in the console. Look speed slows down while zoomed; aiming keeps its own zoom
+
 ## 1.3.5
 - Settings for single weapons: hold the weapon, then Options > Video > Viewmodel > Apply To > In Hand, or `vm weapon` in the console. Anything not set for a weapon follows the settings for all weapons
 - New Options > Video > Weapons tab lists every weapon with its own settings and their values, with Reset per weapon and Reset All; `vm weapon clear all` does the same in the console

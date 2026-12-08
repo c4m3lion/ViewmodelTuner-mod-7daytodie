@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 CSC="${CSC:-csc}"
 M="$GAME_DIR/7DaysToDie_Data/Managed"
 R=()
-for f in mscorlib netstandard System System.Core Assembly-CSharp Assembly-CSharp-firstpass LogLibrary UnityEngine UnityEngine.CoreModule; do
+for f in mscorlib netstandard System System.Core Assembly-CSharp Assembly-CSharp-firstpass LogLibrary UnityEngine UnityEngine.CoreModule UnityEngine.InputLegacyModule; do
   if [ -e "$M/$f.dll" ]; then R+=("-r:$M/$f.dll"); fi
 done
 # Newer game versions ship Harmony in Mods_Core instead of Mods.

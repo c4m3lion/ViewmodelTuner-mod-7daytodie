@@ -25,7 +25,7 @@ GAME_DIR="/path/to/7 Days To Die" CSC="dotnet exec --runtimeconfig tools/csc.run
 
 ## How it works
 
-Harmony patches on `vp_FPWeapon.Update` (weapon FOV), `vp_FPWeapon.DefaultPosition` (position when not aiming), `ItemValue.GetPropertyOverride` (weapon FOV while aiming), `CameraMatrixOverride.UpdateRendererList` (size of screen-space weapon particles), `ItemActionLauncher.instantiateProjectile` (with `arrowfix=1` only: puts a loaded arrow on the bow when the game left it on the hand; fixed in game 3.5) and `XUiC_OptionsVideo.Init` (the Viewmodel options tab). The Weapons options tab has its own controller, `XUiC_VmWeapons`, with its row layout in `Config/XUi_Menu/templates.xml`.
+Harmony patches on `vp_FPWeapon.Update` (weapon FOV), `vp_FPWeapon.DefaultPosition` (position when not aiming), `ItemValue.GetPropertyOverride` (weapon FOV while aiming), `CameraMatrixOverride.UpdateRendererList` (size of screen-space weapon particles), `EntityPlayerLocal.LateUpdate` (zoom: narrows the camera FOV right after the game sets it), `PlayerMoveController.Update` (slower look while zoomed), `ItemActionLauncher.instantiateProjectile` (with `arrowfix=1` only: puts a loaded arrow on the bow when the game left it on the hand; fixed in game 3.5) and `XUiC_OptionsVideo.Init` (the Viewmodel options tab). The Weapons options tab has its own controller, `XUiC_VmWeapons`, and so does the Zoom Key row, `XUiC_VmKeyBind` (click, then press a key); their row layouts are in `Config/XUi_Menu/templates.xml`.
 
 Settings live in the user data folder under `ViewmodelTuner/`: `settings.txt` for all weapons and `weapons.txt` for single weapons by item name, listing only the values that differ. The weapon in hand uses its own values and the global ones for the rest.
 
